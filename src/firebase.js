@@ -3,7 +3,7 @@ import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyBFoYUFohHES8O2Msk2OfwaMoKECAoryic",
+  apiKey: "AIzaSyBFoYUFohHES802Msk20fwaMoKECAoryic",
   authDomain: "rakib-shoe-store.firebaseapp.com",
   projectId: "rakib-shoe-store",
   storageBucket: "rakib-shoe-store.firebasestorage.app",
@@ -15,3 +15,5 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+export const configured = Boolean(auth && db);
+export const adminEmail = "rohanrakib46@gmail.com";
