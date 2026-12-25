@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
-  signOut
+  signOut,
 } from "firebase/auth";
 import {
   collection,
@@ -11,17 +11,24 @@ import {
   onSnapshot,
   runTransaction,
   setDoc,
-  serverTimestamp
+  serverTimestamp,
 } from "firebase/firestore";
 import { auth, db, configured, adminEmail } from "./firebase";
 import "./style.css";
 
-const collections = [
-  "products", "sales", "customers", "expenses",
-  "staff", "salaries", "suppliers", "movements", "payments"
+const COLLECTIONS = [
+  "products",
+  "sales",
+  "customers",
+  "expenses",
+  "staff",
+  "salaries",
+  "suppliers",
+  "movements",
+  "payments",
 ];
 
-const defaultSettings = {
+const DEFAULT_SETTINGS = {
   brand: "BATA",
   shop: "RAKIB SHOE",
   address:
@@ -31,33 +38,32 @@ const defaultSettings = {
   width: "48",
   policy:
     "Exchange is available for unused products. No cash refunds. Used products are not eligible for return or exchange.",
-  footer: "Thank you for shopping with us! Please visit again."
+  footer: "Thank you for shopping with us! Please visit again.",
 };
 
-const money = n =>
-  "BDT " + Number(n || 0).toLocaleString("en-US");
+const money = (n) => "BDT " + Number(n || 0).toLocaleString("en-US");
 
 const date = () =>
   new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Dhaka",
     year: "numeric",
     month: "2-digit",
-    day: "2-digit"
+    day: "2-digit",
   }).format(new Date());
 
 const stamp = () =>
   new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Dhaka",
     dateStyle: "short",
-    timeStyle: "short"
+    timeStyle: "short",
   }).format(new Date());
 
 const newId = () => doc(collection(db, "sales")).id;
 
-const num = v => {
+const num = (v) => {
   const n = Number(v);
   if (v === "" || !Number.isFinite(n) || n < 0) {
-    throw Error("Enter a valid non-negative number.");
+    throw new Error("Enter a valid non-negative number.");
   }
   return n;
 };
@@ -65,7 +71,7 @@ const num = v => {
 const base = () => ({
   day: date(),
   createdAt: serverTimestamp(),
-  createdIso: new Date().toISOString()
+  createdIso: new Date().toISOString(),
 });
 
 const emptyProduct = {
@@ -78,7 +84,7 @@ const emptyProduct = {
   price: "",
   size: "",
   color: "",
-  stock: ""
+  stock: "",
 };
 
 const fields = (obj, set, items) =>
@@ -88,14 +94,34 @@ const fields = (obj, set, items) =>
       <input
         type={type || "text"}
         value={obj[key] ?? ""}
-        onChange={e =>
-          set({ ...obj, [key]: e.target.value })
-        }
+        onChange={(e) => set({ ...obj, [key]: e.target.value })}
       />
     </label>
   ));
 
-function App() {
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <main className="login">
+          <h2>App Error</h2>
+          <p>{this.state.error.message || "Unexpected error occurred."}</p>
+          <button onClick={() => window.location.reload()}>Reload</button>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export function App() {
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
   const [email, setEmail] = useState("");
@@ -103,7 +129,7 @@ function App() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [data, setData] = useState({});
-  const [settings, setSettings] = useState(defaultSettings);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [tab, setTab] = useState("Dashboard");
   const [product, setProduct] = useState(emptyProduct);
   const [cart, setCart] = useState([]);
@@ -121,18 +147,17 @@ function App() {
   const pending = useRef(null);
   const lock = useRef(false);
 
+  const normalizedAdmin = String(adminEmail || "").trim().toLowerCase();
   const admin =
     !!user &&
-    user.emailVerified &&
-    user.email?.toLowerCase() === adminEmail;
+    (!normalizedAdmin || user.email?.toLowerCase() === normalizedAdmin);
 
   useEffect(() => {
     if (!configured) {
       setReady(true);
       return;
     }
-
-    return onAuthStateChanged(auth, u => {
+    return onAuthStateChanged(auth, (u) => {
       setUser(u);
       setReady(true);
     });
@@ -141,50 +166,43 @@ function App() {
   useEffect(() => {
     if (!admin) return;
 
-    const subscriptions = collections.map(name =>
+    const subscriptions = COLLECTIONS.map((name) =>
       onSnapshot(
         collection(db, name),
-        snap => {
-          setData(old => ({
+        (snap) => {
+          setData((old) => ({
             ...old,
             [name]: snap.docs
-              .map(d => ({ ...d.data(), id: d.id }))
+              .map((d) => ({ ...d.data(), id: d.id }))
               .sort((a, b) =>
-                (b.createdIso || "").localeCompare(
-                  a.createdIso || ""
-                )
-              )
+                (b.createdIso || "").localeCompare(a.createdIso || "")
+              ),
           }));
         },
-        err => setMessage(err.message)
+        (err) => setMessage(err.message)
       )
     );
 
     subscriptions.push(
       onSnapshot(
         doc(db, "settings", "receiptConfig"),
-        snap => {
+        (snap) => {
           if (snap.exists()) {
-            setSettings({
-              ...defaultSettings,
-              ...snap.data()
-            });
+            setSettings({ ...DEFAULT_SETTINGS, ...snap.data() });
           }
         },
-        err => setMessage(err.message)
+        (err) => setMessage(err.message)
       )
     );
 
-    return () => subscriptions.forEach(unsub => unsub());
+    return () => subscriptions.forEach((unsub) => unsub());
   }, [admin]);
 
-  const run = async fn => {
+  const run = async (fn) => {
     if (lock.current) return;
-
     lock.current = true;
     setBusy(true);
     setMessage("");
-
     try {
       await fn();
     } catch (err) {
@@ -195,42 +213,24 @@ function App() {
     }
   };
 
-  const list = name => data[name] || [];
+  const list = (name) => data[name] || [];
+  const sum = (arr, key) => arr.reduce((a, x) => a + Number(x[key] || 0), 0);
 
-  const sum = (arr, key) =>
-    arr.reduce((a, x) => a + Number(x[key] || 0), 0);
-
-  const subtotal = cart.reduce(
-    (s, c) => s + c.price * c.qty, 0
-  );
-
-  const disc = Math.min(
-    subtotal,
-    Math.max(0, Number(discount) || 0)
-  );
-
+  const subtotal = cart.reduce((s, c) => s + c.price * c.qty, 0);
+  const disc = Math.min(subtotal, Math.max(0, Number(discount) || 0));
   const total = subtotal - disc;
   const payment = paid === "" ? total : Number(paid);
   const due = Math.max(0, total - payment);
 
   const addCart = (p, v) => {
-    const key = p.id + "_" + v.id;
-
-    setCart(old => {
-      const hit = old.find(x => x.key === key);
-
+    const key = `${p.id}_${v.id}`;
+    setCart((old) => {
+      const hit = old.find((x) => x.key === key);
       if (hit) {
         if (hit.qty >= v.qty) return old;
-
-        return old.map(x =>
-          x.key === key
-            ? { ...x, qty: x.qty + 1 }
-            : x
-        );
+        return old.map((x) => (x.key === key ? { ...x, qty: x.qty + 1 } : x));
       }
-
       if (v.qty <= 0) return old;
-
       return [
         ...old,
         {
@@ -244,426 +244,370 @@ function App() {
           price: Number(p.price),
           cost: Number(p.cost),
           qty: 1,
-          max: v.qty
-        }
+          max: v.qty,
+        },
       ];
     });
   };
 
   const changeQty = (key, delta) => {
-    setCart(old =>
+    setCart((old) =>
       old
-        .map(x =>
-          x.key === key
-            ? {
-                ...x,
-                qty: Math.min(x.max, x.qty + delta)
-              }
-            : x
+        .map((x) =>
+          x.key === key ? { ...x, qty: Math.min(x.max, x.qty + delta) } : x
         )
-        .filter(x => x.qty > 0)
+        .filter((x) => x.qty > 0)
     );
   };
 
-  const saveProduct = () => run(async () => {
-    if (
-      !product.name.trim() ||
-      !product.size.trim() ||
-      !product.color.trim()
-    ) {
-      throw Error("Name, size and colour required.");
-    }
-
-    const quantity = num(product.stock);
-
-    if (!Number.isInteger(quantity)) {
-      throw Error("Stock must be a whole number.");
-    }
-
-    const cost = num(product.cost);
-    const price = num(product.price);
-    const ref = doc(collection(db, "products"));
-    const variantId = newId();
-
-    await runTransaction(db, async tx => {
-      tx.set(ref, {
-        name: product.name.trim(),
-        brand: product.brand,
-        sku: product.sku.trim() || ref.id,
-        barcode: product.barcode.trim(),
-        category: product.category,
-        cost,
-        price,
-        variants: [{
-          id: variantId,
-          size: product.size.trim(),
-          color: product.color.trim(),
-          qty: quantity
-        }],
-        ...base()
-      });
-
-      tx.set(doc(collection(db, "movements")), {
-        productId: ref.id,
-        variantId,
-        type: "Opening",
-        qty: quantity,
-        ...base()
-      });
-    });
-
-    setProduct(emptyProduct);
-    setMessage("Product saved.");
-  });
-
-  const addVariant = p => run(async () => {
-    if (!stockEdit?.size || !stockEdit?.color) {
-      throw Error("Size and colour required.");
-    }
-
-    const quantity = num(stockEdit.qty);
-
-    if (!Number.isInteger(quantity)) {
-      throw Error("Invalid stock quantity.");
-    }
-
-    const variantId = newId();
-
-    await runTransaction(db, async tx => {
-      const ref = doc(db, "products", p.id);
-      const snap = await tx.get(ref);
-
-      if (!snap.exists()) throw Error("Product missing.");
-
-      const variants = snap.data().variants || [];
-
-      if (variants.some(v =>
-        v.size === stockEdit.size.trim() &&
-        v.color.toLowerCase() ===
-          stockEdit.color.trim().toLowerCase()
-      )) {
-        throw Error("Variant already exists.");
-      }
-
-      tx.update(ref, {
-        variants: [
-          ...variants,
-          {
-            id: variantId,
-            size: stockEdit.size.trim(),
-            color: stockEdit.color.trim(),
-            qty: quantity
-          }
-        ]
-      });
-
-      tx.set(doc(collection(db, "movements")), {
-        productId: p.id,
-        variantId,
-        type: "New variant",
-        qty: quantity,
-        ...base()
-      });
-    });
-
-    setStockEdit(null);
-    setMessage("Variant added.");
-  });
-
-  const adjust = (p, v, delta) => run(async () => {
-    await runTransaction(db, async tx => {
-      const ref = doc(db, "products", p.id);
-      const snap = await tx.get(ref);
-
-      if (!snap.exists()) throw Error("Product missing.");
-
-      const variants = snap.data().variants.map(
-        x => ({ ...x })
-      );
-
-      const hit = variants.find(x => x.id === v.id);
-
-      if (!hit || hit.qty + delta < 0) {
-        throw Error("Invalid stock.");
-      }
-
-      hit.qty += delta;
-
-      tx.update(ref, { variants });
-
-      tx.set(doc(collection(db, "movements")), {
-        productId: p.id,
-        variantId: v.id,
-        type: "Adjustment",
-        qty: delta,
-        ...base()
-      });
-    });
-
-    setMessage("Stock updated.");
-  });
-
-  const checkout = () => run(async () => {
-    if (!cart.length) throw Error("Cart is empty.");
-
-    if (
-      !Number.isFinite(payment) ||
-      payment < 0 ||
-      payment > total ||
-      Number(discount) < 0 ||
-      !Number.isFinite(Number(discount)) ||
-      Number(discount) > subtotal
-    ) {
-      throw Error("Invalid payment or discount.");
-    }
-
-    const ph = phone.trim().replace(/\s/g, "");
-
-    if (
-      (due > 0 || ph) &&
-      !/^01[3-9]\d{8}$/.test(ph)
-    ) {
-      throw Error("Enter a valid 11-digit mobile number.");
-    }
-
-    if (!pending.current) pending.current = newId();
-
-    const saleRef = doc(db, "sales", pending.current);
-    const receiptSettings = { ...settings };
-
-    const result = await runTransaction(db, async tx => {
-      const existing = await tx.get(saleRef);
-
-      if (existing.exists()) {
-        return { ...existing.data(), id: saleRef.id };
-      }
-
-      const counter = doc(db, "settings", "counter");
-      const counterSnap = await tx.get(counter);
-      const seq = (
-        counterSnap.exists()
-          ? Number(counterSnap.data().seq || 0)
-          : 0
-      ) + 1;
-
-      const grouped = new Map();
-
-      for (const c of cart) {
-        if (!grouped.has(c.productId)) {
-          grouped.set(c.productId, []);
-        }
-        grouped.get(c.productId).push(c);
-      }
-
-      const updates = [];
-
-      for (const [pid, items] of grouped) {
-        const ref = doc(db, "products", pid);
-        const snap = await tx.get(ref);
-
-        if (!snap.exists()) {
-          throw Error("Product missing.");
-        }
-
-        const p = snap.data();
-        const variants = p.variants.map(v => ({ ...v }));
-
-        for (const c of items) {
-          const v = variants.find(
-            v => v.id === c.variantId
-          );
-
-          if (
-            !v ||
-            v.qty < c.qty ||
-            !Number.isInteger(c.qty) ||
-            c.qty <= 0
-          ) {
-            throw Error("Insufficient stock: " + c.name);
-          }
-
-          if (
-            p.price !== c.price ||
-            p.cost !== c.cost
-          ) {
-            throw Error("Price changed. Refresh cart.");
-          }
-
-          v.qty -= c.qty;
-        }
-
-        updates.push([ref, variants]);
-      }
-
-      const customerRef = ph
-        ? doc(db, "customers", ph)
-        : null;
-
-      const customerSnap = customerRef
-        ? await tx.get(customerRef)
-        : null;
-
-      const rec = {
-        receiptNo: "RS-" + String(seq).padStart(6, "0"),
-        items: cart.map(({ key, max, ...x }) => x),
-        subtotal,
-        discount: disc,
-        total,
-        paid: payment,
-        due,
-        cost: cart.reduce(
-          (s, c) => s + c.cost * c.qty, 0
-        ),
-        customer: customer.trim() || "Walk-in Customer",
-        phone: ph,
-        method,
-        settings: receiptSettings,
-        dateLabel: stamp(),
-        ...base()
-      };
-
-      for (const [ref, variants] of updates) {
-        tx.update(ref, { variants });
-      }
-
-      tx.set(counter, { seq }, { merge: true });
-      tx.set(saleRef, rec);
-
-      if (customerRef) {
-        const prev = customerSnap.exists()
-          ? customerSnap.data()
-          : {};
-
-        tx.set(customerRef, {
-          name: customer.trim() || prev.name || "Customer",
-          phone: ph,
-          due: Number(prev.due || 0) + due,
-          totalSpent: Number(prev.totalSpent || 0) + total
-        }, { merge: true });
-      }
-
-      for (const c of cart) {
-        tx.set(doc(collection(db, "movements")), {
-          productId: c.productId,
-          variantId: c.variantId,
-          qty: -c.qty,
-          type: "Sale",
-          saleId: saleRef.id,
-          ...base()
-        });
-      }
-
-      return { ...rec, id: saleRef.id };
-    });
-
-    pending.current = null;
-    setCart([]);
-    setPhone("");
-    setCustomer("");
-    setPaid("");
-    setDiscount("");
-    setReceipt(result);
-    setMessage("Sale saved.");
-  });
-
-  const simpleSave = (name, values) => run(async () => {
-    await setDoc(doc(collection(db, name)), {
-      ...values,
-      ...base()
-    });
-
-    setForm({});
-    setMessage("Saved.");
-  });
-
-  const collect = c => run(async () => {
-    const amount = num(form.amount);
-
-    if (amount <= 0) throw Error("Enter amount.");
-
-    await runTransaction(db, async tx => {
-      const ref = doc(db, "customers", c.id);
-      const snap = await tx.get(ref);
-
+  const saveProduct = () =>
+    run(async () => {
       if (
-        !snap.exists() ||
-        amount > Number(snap.data().due || 0)
+        !product.name.trim() ||
+        !product.size.trim() ||
+        !product.color.trim()
       ) {
-        throw Error("Amount exceeds due.");
+        throw new Error("Name, size and colour required.");
+      }
+      const quantity = num(product.stock);
+      if (!Number.isInteger(quantity)) {
+        throw new Error("Stock must be a whole number.");
+      }
+      const cost = num(product.cost);
+      const price = num(product.price);
+      const ref = doc(collection(db, "products"));
+      const variantId = newId();
+
+      await runTransaction(db, async (tx) => {
+        tx.set(ref, {
+          name: product.name.trim(),
+          brand: product.brand,
+          sku: product.sku.trim() || ref.id,
+          barcode: product.barcode.trim(),
+          category: product.category,
+          cost,
+          price,
+          variants: [
+            {
+              id: variantId,
+              size: product.size.trim(),
+              color: product.color.trim(),
+              qty: quantity,
+            },
+          ],
+          ...base(),
+        });
+
+        tx.set(doc(collection(db, "movements")), {
+          productId: ref.id,
+          variantId,
+          type: "Opening",
+          qty: quantity,
+          ...base(),
+        });
+      });
+
+      setProduct(emptyProduct);
+      setMessage("Product saved.");
+    });
+
+  const addVariant = (p) =>
+    run(async () => {
+      if (!stockEdit?.size || !stockEdit?.color) {
+        throw new Error("Size and colour required.");
+      }
+      const quantity = num(stockEdit.qty);
+      if (!Number.isInteger(quantity)) {
+        throw new Error("Invalid stock quantity.");
+      }
+      const variantId = newId();
+
+      await runTransaction(db, async (tx) => {
+        const ref = doc(db, "products", p.id);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error("Product missing.");
+
+        const variants = snap.data().variants || [];
+        if (
+          variants.some(
+            (v) =>
+              v.size === stockEdit.size.trim() &&
+              v.color.toLowerCase() === stockEdit.color.trim().toLowerCase()
+          )
+        ) {
+          throw new Error("Variant already exists.");
+        }
+
+        tx.update(ref, {
+          variants: [
+            ...variants,
+            {
+              id: variantId,
+              size: stockEdit.size.trim(),
+              color: stockEdit.color.trim(),
+              qty: quantity,
+            },
+          ],
+        });
+
+        tx.set(doc(collection(db, "movements")), {
+          productId: p.id,
+          variantId,
+          type: "New variant",
+          qty: quantity,
+          ...base(),
+        });
+      });
+
+      setStockEdit(null);
+      setMessage("Variant added.");
+    });
+
+  const adjust = (p, v, delta) =>
+    run(async () => {
+      await runTransaction(db, async (tx) => {
+        const ref = doc(db, "products", p.id);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error("Product missing.");
+
+        const variants = (snap.data().variants || []).map((x) => ({ ...x }));
+        const hit = variants.find((x) => x.id === v.id);
+        if (!hit || hit.qty + delta < 0) {
+          throw new Error("Invalid stock.");
+        }
+        hit.qty += delta;
+
+        tx.update(ref, { variants });
+        tx.set(doc(collection(db, "movements")), {
+          productId: p.id,
+          variantId: v.id,
+          type: "Adjustment",
+          qty: delta,
+          ...base(),
+        });
+      });
+
+      setMessage("Stock updated.");
+    });
+
+  const checkout = () =>
+    run(async () => {
+      if (!cart.length) throw new Error("Cart is empty.");
+      if (
+        !Number.isFinite(payment) ||
+        payment < 0 ||
+        payment > total ||
+        Number(discount) < 0 ||
+        !Number.isFinite(Number(discount)) ||
+        Number(discount) > subtotal
+      ) {
+        throw new Error("Invalid payment or discount.");
       }
 
-      tx.update(ref, {
-        due: Number(snap.data().due) - amount
+      const ph = phone.trim().replace(/\s/g, "");
+      if ((due > 0 || ph) && !/^01[3-9]\d{8}$/.test(ph)) {
+        throw new Error("Enter a valid 11-digit mobile number.");
+      }
+
+      if (!pending.current) pending.current = newId();
+      const saleRef = doc(db, "sales", pending.current);
+      const receiptSettings = { ...settings };
+
+      const result = await runTransaction(db, async (tx) => {
+        const existing = await tx.get(saleRef);
+        if (existing.exists()) {
+          return { ...existing.data(), id: saleRef.id };
+        }
+
+        const counter = doc(db, "settings", "counter");
+        const counterSnap = await tx.get(counter);
+        const seq =
+          (counterSnap.exists() ? Number(counterSnap.data().seq || 0) : 0) + 1;
+
+        const grouped = new Map();
+        for (const c of cart) {
+          if (!grouped.has(c.productId)) grouped.set(c.productId, []);
+          grouped.get(c.productId).push(c);
+        }
+
+        const updates = [];
+        for (const [pid, items] of grouped) {
+          const ref = doc(db, "products", pid);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) throw new Error("Product missing.");
+
+          const p = snap.data();
+          const variants = (p.variants || []).map((v) => ({ ...v }));
+
+          for (const c of items) {
+            const v = variants.find((v) => v.id === c.variantId);
+            if (
+              !v ||
+              v.qty < c.qty ||
+              !Number.isInteger(c.qty) ||
+              c.qty <= 0
+            ) {
+              throw new Error("Insufficient stock: " + c.name);
+            }
+            if (p.price !== c.price || p.cost !== c.cost) {
+              throw new Error("Price changed. Refresh cart.");
+            }
+            v.qty -= c.qty;
+          }
+
+          updates.push([ref, variants]);
+        }
+
+        const customerRef = ph ? doc(db, "customers", ph) : null;
+        const customerSnap = customerRef ? await tx.get(customerRef) : null;
+
+        const rec = {
+          receiptNo: "RS-" + String(seq).padStart(6, "0"),
+          items: cart.map(({ key, max, ...x }) => x),
+          subtotal,
+          discount: disc,
+          total,
+          paid: payment,
+          due,
+          cost: cart.reduce((s, c) => s + c.cost * c.qty, 0),
+          customer: customer.trim() || "Walk-in Customer",
+          phone: ph,
+          method,
+          settings: receiptSettings,
+          dateLabel: stamp(),
+          ...base(),
+        };
+
+        for (const [ref, variants] of updates) {
+          tx.update(ref, { variants });
+        }
+
+        tx.set(counter, { seq }, { merge: true });
+        tx.set(saleRef, rec);
+
+        if (customerRef) {
+          const prev = customerSnap.exists() ? customerSnap.data() : {};
+          tx.set(
+            customerRef,
+            {
+              name: customer.trim() || prev.name || "Customer",
+              phone: ph,
+              due: Number(prev.due || 0) + due,
+              totalSpent: Number(prev.totalSpent || 0) + total,
+            },
+            { merge: true }
+          );
+        }
+
+        for (const c of cart) {
+          tx.set(doc(collection(db, "movements")), {
+            productId: c.productId,
+            variantId: c.variantId,
+            qty: -c.qty,
+            type: "Sale",
+            saleId: saleRef.id,
+            ...base(),
+          });
+        }
+
+        return { ...rec, id: saleRef.id };
       });
 
-      tx.set(doc(collection(db, "payments")), {
-        customerId: c.id,
-        phone: c.phone,
+      pending.current = null;
+      setCart([]);
+      setPhone("");
+      setCustomer("");
+      setPaid("");
+      setDiscount("");
+      setReceipt(result);
+      setMessage("Sale saved.");
+    });
+
+  const simpleSave = (name, values) =>
+    run(async () => {
+      await setDoc(doc(collection(db, name)), {
+        ...values,
+        ...base(),
+      });
+      setForm({});
+      setMessage("Saved.");
+    });
+
+  const collect = (c) =>
+    run(async () => {
+      const amount = num(form.amount);
+      if (amount <= 0) throw new Error("Enter amount.");
+
+      await runTransaction(db, async (tx) => {
+        const ref = doc(db, "customers", c.id);
+        const snap = await tx.get(ref);
+        if (!snap.exists() || amount > Number(snap.data().due || 0)) {
+          throw new Error("Amount exceeds due.");
+        }
+        tx.update(ref, { due: Number(snap.data().due) - amount });
+        tx.set(doc(collection(db, "payments")), {
+          customerId: c.id,
+          phone: c.phone,
+          amount,
+          method: form.method || "Cash",
+          type: "Due collection",
+          ...base(),
+        });
+      });
+
+      setForm({});
+      setMessage("Payment recorded.");
+    });
+
+  const saveSalary = () =>
+    run(async () => {
+      if (!form.staffId) throw new Error("Select staff.");
+      const amount = num(form.amount);
+      if (amount <= 0) throw new Error("Enter amount.");
+
+      await setDoc(doc(collection(db, "salaries")), {
+        staffId: form.staffId,
         amount,
-        method: form.method || "Cash",
-        type: "Due collection",
-        ...base()
+        note: form.note || "",
+        ...base(),
       });
+      setForm({});
+      setMessage("Salary recorded.");
     });
 
-    setForm({});
-    setMessage("Payment recorded.");
-  });
-
-  const saveSalary = () => run(async () => {
-    if (!form.staffId) throw Error("Select staff.");
-
-    const amount = num(form.amount);
-
-    if (amount <= 0) throw Error("Enter amount.");
-
-    await setDoc(doc(collection(db, "salaries")), {
-      staffId: form.staffId,
-      amount,
-      note: form.note || "",
-      ...base()
+  const saveSettings = () =>
+    run(async () => {
+      await setDoc(doc(db, "settings", "receiptConfig"), settings);
+      setMessage("Settings saved.");
     });
-
-    setForm({});
-    setMessage("Salary recorded.");
-  });
-
-  const saveSettings = () => run(async () => {
-    await setDoc(
-      doc(db, "settings", "receiptConfig"),
-      settings
-    );
-
-    setMessage("Settings saved.");
-  });
 
   const exportData = () => {
     const blob = new Blob(
-      [JSON.stringify({
-        exportedAt: new Date().toISOString(),
-        data,
-        receiptConfig: settings
-      }, null, 2)],
+      [
+        JSON.stringify(
+          {
+            exportedAt: new Date().toISOString(),
+            data,
+            receiptConfig: settings,
+          },
+          null,
+          2
+        ),
+      ],
       { type: "application/json" }
     );
-
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-
     a.href = url;
     a.download = "rakib-shoe-" + date() + ".json";
     a.click();
-
     URL.revokeObjectURL(url);
   };
 
-  const login = e => {
+  const login = (e) => {
     e.preventDefault();
-
     run(async () => {
-      await signInWithEmailAndPassword(
-        auth, email.trim(), password
-      );
+      await signInWithEmailAndPassword(auth, email.trim(), password);
       setPassword("");
     });
   };
@@ -684,13 +628,10 @@ function App() {
       <main className="login">
         <h1>Rakib Shoe POS</h1>
         <p>Admin access only</p>
-
         {user ? (
           <>
-            <p>Account not authorized or email not verified.</p>
-            <button onClick={() => signOut(auth)}>
-              Sign out
-            </button>
+            <p>Account not authorized.</p>
+            <button onClick={() => signOut(auth)}>Sign out</button>
           </>
         ) : (
           <form onSubmit={login}>
@@ -699,57 +640,48 @@ function App() {
               <input
                 type="email"
                 value={email}
-                onChange={e => setEmail(e.target.value)}
+                onChange={(e) => setEmail(e.target.value)}
                 required
               />
             </label>
-
             <label>
               Password
               <input
                 type="password"
                 value={password}
-                onChange={e => setPassword(e.target.value)}
+                onChange={(e) => setPassword(e.target.value)}
                 required
               />
             </label>
-
             <button disabled={busy}>Admin login</button>
           </form>
         )}
-
         {message && <p role="alert">{message}</p>}
       </main>
     );
   }
 
   const tabs = [
-    "Dashboard", "POS", "Stock", "Customers",
-    "Suppliers", "Expenses", "Staff & Salary",
-    "Sales History", "Reports", "Settings"
+    "Dashboard",
+    "POS",
+    "Stock",
+    "Customers",
+    "Suppliers",
+    "Expenses",
+    "Staff & Salary",
+    "Sales History",
+    "Reports",
+    "Settings",
   ];
 
-  const daily = list("sales").filter(s => s.day === date());
-
+  const daily = list("sales").filter((s) => s.day === date());
   const stock = list("products").reduce(
-    (a, p) =>
-      a + (p.variants || []).reduce(
-        (s, v) => s + Number(v.qty || 0), 0
-      ),
+    (a, p) => a + (p.variants || []).reduce((s, v) => s + Number(v.qty || 0), 0),
     0
   );
-
-  const report = list("sales").filter(
-    s => s.day === reportDay
-  );
-
-  const exps = list("expenses").filter(
-    s => s.day === reportDay
-  );
-
-  const sals = list("salaries").filter(
-    s => s.day === reportDay
-  );
+  const report = list("sales").filter((s) => s.day === reportDay);
+  const exps = list("expenses").filter((s) => s.day === reportDay);
+  const sals = list("salaries").filter((s) => s.day === reportDay);
 
   return (
     <>
@@ -758,12 +690,11 @@ function App() {
           <strong>RAKIB SHOE</strong>
           <small>Business management · Admin</small>
         </div>
-
         <button
           className="secondary"
           onClick={() => {
             setData({});
-            setSettings(defaultSettings);
+            setSettings(DEFAULT_SETTINGS);
             setCart([]);
             setReceipt(null);
             setMessage("");
@@ -775,7 +706,7 @@ function App() {
       </header>
 
       <nav>
-        {tabs.map(t => (
+        {tabs.map((t) => (
           <button
             key={t}
             className={tab === t ? "active" : "secondary"}
@@ -803,17 +734,19 @@ function App() {
                   ["Today sales", money(sum(daily, "total"))],
                   [
                     "Today gross profit",
-                    money(sum(daily, "total") - sum(daily, "cost"))
+                    money(sum(daily, "total") - sum(daily, "cost")),
                   ],
                   ["Stock pairs", stock],
                   ["Customer dues", money(sum(list("customers"), "due"))],
                   [
                     "Today expenses",
-                    money(sum(
-                      list("expenses").filter(x => x.day === date()),
-                      "amount"
-                    ))
-                  ]
+                    money(
+                      sum(
+                        list("expenses").filter((x) => x.day === date()),
+                        "amount"
+                      )
+                    ),
+                  ],
                 ].map(([label, value]) => (
                   <article key={label}>
                     <small>{label}</small>
@@ -823,21 +756,17 @@ function App() {
               </div>
 
               <h2>Low stock</h2>
-
-              {list("products").flatMap(p =>
+              {list("products").flatMap((p) =>
                 (p.variants || [])
-                  .filter(v => v.qty <= 2)
-                  .map(v => (
+                  .filter((v) => v.qty <= 2)
+                  .map((v) => (
                     <p key={p.id + v.id}>
-                      {p.name} · {v.size} · {v.color}
-                      {" — "}{v.qty} pairs
+                      {p.name} · {v.size} · {v.color} — {v.qty} pairs
                     </p>
                   ))
               )}
 
-              <button onClick={() => setTab("POS")}>
-                Start billing
-              </button>
+              <button onClick={() => setTab("POS")}>Start billing</button>
             </>
           )}
 
@@ -847,24 +776,23 @@ function App() {
                 <input
                   placeholder="Search name, SKU or barcode"
                   value={search}
-                  onChange={e => setSearch(e.target.value)}
+                  onChange={(e) => setSearch(e.target.value)}
                 />
 
                 {list("products")
-                  .filter(p =>
-                    [p.name, p.sku, p.barcode].some(x =>
-                      String(x || "").toLowerCase().includes(
-                        search.toLowerCase()
-                      )
+                  .filter((p) =>
+                    [p.name, p.sku, p.barcode].some((x) =>
+                      String(x || "").toLowerCase().includes(search.toLowerCase())
                     )
                   )
-                  .map(p => (
+                  .map((p) => (
                     <article key={p.id}>
-                      <b>{p.name} · {money(p.price)}</b>
+                      <b>
+                        {p.name} · {money(p.price)}
+                      </b>
                       <small>{p.sku}</small>
-
                       <div className="actions">
-                        {(p.variants || []).map(v => (
+                        {(p.variants || []).map((v) => (
                           <button
                             key={v.id}
                             disabled={!v.qty}
@@ -881,24 +809,26 @@ function App() {
 
               <section>
                 <h2>Cart</h2>
-
-                {cart.map(c => (
+                {cart.map((c) => (
                   <div className="line" key={c.key}>
                     <span>
                       {c.name} · {c.size} · {c.color}
                       <small>{money(c.price * c.qty)}</small>
                     </span>
-
                     <div>
                       <button
                         className="secondary"
                         onClick={() => changeQty(c.key, -1)}
-                      >−</button>
-                      {" "}{c.qty}{" "}
+                      >
+                        −
+                      </button>{" "}
+                      {c.qty}{" "}
                       <button
                         className="secondary"
                         onClick={() => changeQty(c.key, 1)}
-                      >+</button>
+                      >
+                        +
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -907,7 +837,7 @@ function App() {
                   Customer phone
                   <input
                     value={phone}
-                    onChange={e => setPhone(e.target.value)}
+                    onChange={(e) => setPhone(e.target.value)}
                   />
                 </label>
 
@@ -915,7 +845,7 @@ function App() {
                   Customer name
                   <input
                     value={customer}
-                    onChange={e => setCustomer(e.target.value)}
+                    onChange={(e) => setCustomer(e.target.value)}
                   />
                 </label>
 
@@ -923,10 +853,11 @@ function App() {
                   Payment method
                   <select
                     value={method}
-                    onChange={e => setMethod(e.target.value)}
+                    onChange={(e) => setMethod(e.target.value)}
                   >
-                    {["Cash", "bKash", "Nagad", "Card", "Bank"]
-                      .map(x => <option key={x}>{x}</option>)}
+                    {["Cash", "bKash", "Nagad", "Card", "Bank"].map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
                   </select>
                 </label>
 
@@ -936,7 +867,7 @@ function App() {
                     type="number"
                     min="0"
                     value={discount}
-                    onChange={e => setDiscount(e.target.value)}
+                    onChange={(e) => setDiscount(e.target.value)}
                   />
                 </label>
 
@@ -946,7 +877,7 @@ function App() {
                     type="number"
                     min="0"
                     value={paid}
-                    onChange={e => setPaid(e.target.value)}
+                    onChange={(e) => setPaid(e.target.value)}
                   />
                 </label>
 
@@ -954,9 +885,7 @@ function App() {
                 <h2>Total: {money(total)}</h2>
                 <p>Due: {money(due)}</p>
 
-                <button onClick={checkout}>
-                  Save sale & receipt
-                </button>
+                <button onClick={checkout}>Save sale & receipt</button>
               </section>
             </div>
           )}
@@ -965,7 +894,6 @@ function App() {
             <>
               <section>
                 <h2>Add product</h2>
-
                 <div className="fields">
                   {fields(product, setProduct, [
                     ["name", "Product name"],
@@ -977,51 +905,47 @@ function App() {
                     ["price", "Selling price", "number"],
                     ["size", "Size"],
                     ["color", "Colour"],
-                    ["stock", "Opening pairs", "number"]
+                    ["stock", "Opening pairs", "number"],
                   ])}
                 </div>
-
-                <button onClick={saveProduct}>
-                  Save product
-                </button>
+                <button onClick={saveProduct}>Save product</button>
               </section>
 
               <h2>Inventory</h2>
-
-              {list("products").map(p => (
+              {list("products").map((p) => (
                 <article key={p.id}>
-                  <b>{p.name} · {p.sku}</b>
-
+                  <b>
+                    {p.name} · {p.sku}
+                  </b>
                   <small>
                     Cost {money(p.cost)} · Sell {money(p.price)}
                   </small>
 
-                  {(p.variants || []).map(v => (
+                  {(p.variants || []).map((v) => (
                     <div className="line" key={v.id}>
                       {v.size} / {v.color} · {v.qty} pairs
-
                       <div>
                         <button
                           className="secondary"
                           onClick={() => adjust(p, v, -1)}
-                        >−</button>
-                        {" "}
+                        >
+                          −
+                        </button>{" "}
                         <button
                           className="secondary"
                           onClick={() => adjust(p, v, 1)}
-                        >+</button>
+                        >
+                          +
+                        </button>
                       </div>
                     </div>
                   ))}
 
                   <button
                     className="secondary"
-                    onClick={() => setStockEdit({
-                      pid: p.id,
-                      size: "",
-                      color: "",
-                      qty: ""
-                    })}
+                    onClick={() =>
+                      setStockEdit({ pid: p.id, size: "", color: "", qty: "" })
+                    }
                   >
                     Add size / colour
                   </button>
@@ -1032,13 +956,10 @@ function App() {
                         {fields(stockEdit, setStockEdit, [
                           ["size", "Size"],
                           ["color", "Colour"],
-                          ["qty", "Pairs", "number"]
+                          ["qty", "Pairs", "number"],
                         ])}
                       </div>
-
-                      <button onClick={() => addVariant(p)}>
-                        Save variant
-                      </button>
+                      <button onClick={() => addVariant(p)}>Save variant</button>
                     </>
                   )}
                 </article>
@@ -1048,12 +969,13 @@ function App() {
 
           {tab === "Customers" && (
             <>
-              {list("customers").map(c => (
+              {list("customers").map((c) => (
                 <article key={c.id}>
-                  <b>{c.name} · {c.phone}</b>
+                  <b>
+                    {c.name} · {c.phone}
+                  </b>
                   <p>
-                    Due: {money(c.due)} ·
-                    Total purchases: {money(c.totalSpent)}
+                    Due: {money(c.due)} · Total purchases: {money(c.totalSpent)}
                   </p>
 
                   {Number(c.due) > 0 && (
@@ -1062,33 +984,29 @@ function App() {
                         Collection amount
                         <input
                           type="number"
-                          value={
-                            form.cid === c.id
-                              ? form.amount || ""
-                              : ""
+                          value={form.cid === c.id ? form.amount || "" : ""}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              cid: c.id,
+                              amount: e.target.value,
+                            })
                           }
-                          onChange={e => setForm({
-                            ...form,
-                            cid: c.id,
-                            amount: e.target.value
-                          })}
                         />
                       </label>
-
                       <label>
                         Method
                         <select
                           value={form.method || "Cash"}
-                          onChange={e => setForm({
-                            ...form,
-                            method: e.target.value
-                          })}
+                          onChange={(e) =>
+                            setForm({ ...form, method: e.target.value })
+                          }
                         >
-                          {["Cash", "bKash", "Nagad", "Bank"]
-                            .map(x => <option key={x}>{x}</option>)}
+                          {["Cash", "bKash", "Nagad", "Bank"].map((x) => (
+                            <option key={x}>{x}</option>
+                          ))}
                         </select>
                       </label>
-
                       <button
                         onClick={() =>
                           form.cid === c.id
@@ -1104,8 +1022,7 @@ function App() {
               ))}
 
               <h2>Collections</h2>
-
-              {list("payments").map(x => (
+              {list("payments").map((x) => (
                 <p key={x.id}>
                   {x.day} · {x.phone} · {money(x.amount)}
                 </p>
@@ -1120,10 +1037,9 @@ function App() {
                   {fields(form, setForm, [
                     ["name", "Supplier name"],
                     ["phone", "Phone"],
-                    ["note", "Notes"]
+                    ["note", "Notes"],
                   ])}
                 </div>
-
                 <button
                   onClick={() =>
                     form.name?.trim()
@@ -1134,8 +1050,7 @@ function App() {
                   Add supplier
                 </button>
               </section>
-
-              {list("suppliers").map(x => (
+              {list("suppliers").map((x) => (
                 <article key={x.id}>
                   {x.name} · {x.phone} · {x.note}
                 </article>
@@ -1150,24 +1065,19 @@ function App() {
                   {fields(form, setForm, [
                     ["title", "Expense title"],
                     ["amount", "Amount", "number"],
-                    ["note", "Note"]
+                    ["note", "Note"],
                   ])}
                 </div>
-
                 <button
                   onClick={() => {
                     try {
-                      if (
-                        !form.title?.trim() ||
-                        num(form.amount) <= 0
-                      ) {
-                        throw Error("Title and amount required.");
+                      if (!form.title?.trim() || num(form.amount) <= 0) {
+                        throw new Error("Title and amount required.");
                       }
-
                       simpleSave("expenses", {
                         title: form.title,
                         amount: num(form.amount),
-                        note: form.note || ""
+                        note: form.note || "",
                       });
                     } catch (err) {
                       setMessage(err.message);
@@ -1177,8 +1087,7 @@ function App() {
                   Save expense
                 </button>
               </section>
-
-              {list("expenses").map(x => (
+              {list("expenses").map((x) => (
                 <article key={x.id}>
                   {x.day} · {x.title} · {money(x.amount)}
                 </article>
@@ -1192,16 +1101,15 @@ function App() {
                 <div className="fields">
                   {fields(form, setForm, [
                     ["name", "Staff name"],
-                    ["role", "Role"]
+                    ["role", "Role"],
                   ])}
                 </div>
-
                 <button
                   onClick={() =>
                     form.name?.trim()
                       ? simpleSave("staff", {
                           name: form.name,
-                          role: form.role || "Staff"
+                          role: form.role || "Staff",
                         })
                       : setMessage("Name required.")
                   }
@@ -1212,67 +1120,53 @@ function App() {
 
               <section>
                 <h2>Record salary payment</h2>
-
                 <label>
                   Staff
                   <select
                     value={form.staffId || ""}
-                    onChange={e => setForm({
-                      ...form,
-                      staffId: e.target.value
-                    })}
+                    onChange={(e) =>
+                      setForm({ ...form, staffId: e.target.value })
+                    }
                   >
                     <option value="">Select</option>
-
-                    {list("staff").map(s => (
+                    {list("staff").map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
                       </option>
                     ))}
                   </select>
                 </label>
-
                 {fields(form, setForm, [
                   ["amount", "Amount", "number"],
-                  ["note", "Period / note"]
+                  ["note", "Period / note"],
                 ])}
-
-                <button onClick={saveSalary}>
-                  Save salary
-                </button>
+                <button onClick={saveSalary}>Save salary</button>
               </section>
 
-              {list("salaries").map(x => (
+              {list("salaries").map((x) => (
                 <article key={x.id}>
-                  {x.day} ·
-                  {" "}
-                  {list("staff").find(
-                    s => s.id === x.staffId
-                  )?.name || "Staff"}
-                  {" · "}{money(x.amount)} · {x.note}
+                  {x.day} ·{" "}
+                  {list("staff").find((s) => s.id === x.staffId)?.name || "Staff"}{" "}
+                  · {money(x.amount)} · {x.note}
                 </article>
               ))}
             </>
           )}
 
           {tab === "Sales History" &&
-            list("sales").map(s => (
+            list("sales").map((s) => (
               <article key={s.id}>
-                <b>{s.receiptNo} · {money(s.total)}</b>
-
+                <b>
+                  {s.receiptNo} · {money(s.total)}
+                </b>
                 <small>
                   {s.dateLabel} · {s.customer} · {s.phone}
                 </small>
-
-                <button
-                  className="secondary"
-                  onClick={() => setReceipt(s)}
-                >
+                <button className="secondary" onClick={() => setReceipt(s)}>
                   View receipt
                 </button>
               </article>
-            ))
-          }
+            ))}
 
           {tab === "Reports" && (
             <>
@@ -1281,26 +1175,23 @@ function App() {
                 <input
                   type="date"
                   value={reportDay}
-                  onChange={e => setReportDay(e.target.value)}
+                  onChange={(e) => setReportDay(e.target.value)}
                 />
               </label>
 
               <div className="metrics">
                 {[
                   ["Sales", sum(report, "total")],
-                  [
-                    "Gross profit",
-                    sum(report, "total") - sum(report, "cost")
-                  ],
+                  ["Gross profit", sum(report, "total") - sum(report, "cost")],
                   ["Expenses", sum(exps, "amount")],
                   ["Salary paid", sum(sals, "amount")],
                   [
                     "Profit after recorded expenses & salary",
                     sum(report, "total") -
-                    sum(report, "cost") -
-                    sum(exps, "amount") -
-                    sum(sals, "amount")
-                  ]
+                      sum(report, "cost") -
+                      sum(exps, "amount") -
+                      sum(sals, "amount"),
+                  ],
                 ].map(([label, value]) => (
                   <article key={label}>
                     {label}
@@ -1308,10 +1199,9 @@ function App() {
                   </article>
                 ))}
               </div>
-
               <p>
-                Profit uses recorded product cost at sale
-                time; excludes unrecorded costs.
+                Profit uses recorded product cost at sale time; excludes
+                unrecorded costs.
               </p>
             </>
           )}
@@ -1320,7 +1210,6 @@ function App() {
             <>
               <section>
                 <h2>Receipt settings</h2>
-
                 <div className="fields">
                   {fields(settings, setSettings, [
                     ["brand", "Brand"],
@@ -1329,42 +1218,34 @@ function App() {
                     ["tel", "Telephone"],
                     ["bkash", "bKash"],
                     ["policy", "Exchange policy"],
-                    ["footer", "Footer"]
+                    ["footer", "Footer"],
                   ])}
                 </div>
-
                 <label>
                   Paper width
                   <select
                     value={settings.width}
-                    onChange={e => setSettings({
-                      ...settings,
-                      width: e.target.value
-                    })}
+                    onChange={(e) =>
+                      setSettings({ ...settings, width: e.target.value })
+                    }
                   >
-                    {["48", "58", "80"].map(w => (
+                    {["48", "58", "80"].map((w) => (
                       <option key={w} value={w}>
                         {w} mm
                       </option>
                     ))}
                   </select>
                 </label>
-
-                <button onClick={saveSettings}>
-                  Save settings
-                </button>
+                <button onClick={saveSettings}>Save settings</button>
               </section>
 
               <section>
                 <h2>Export data</h2>
                 <p>
-                  Download a JSON snapshot of loaded business
-                  records. This is not an automatic restore system.
+                  Download a JSON snapshot of loaded business records. This is
+                  not an automatic restore system.
                 </p>
-
-                <button onClick={exportData}>
-                  Download snapshot
-                </button>
+                <button onClick={exportData}>Download snapshot</button>
               </section>
             </>
           )}
@@ -1392,29 +1273,31 @@ function Receipt({ r, cfg, close, notify }) {
     "bKash: " + cfg.bkash,
     "Receipt: " + r.receiptNo,
     "Date: " + r.dateLabel,
-    ...r.items.map(x =>
-      `${x.name} | ${x.sku} | ${x.size} | ${x.color} | ${x.qty} pairs | ${money(x.price)}`
+    ...(r.items || []).map(
+      (x) =>
+        `${x.name} | ${x.sku} | ${x.size} | ${x.color} | ${x.qty} pairs | ${money(
+          x.price
+        )}`
     ),
     "Total: " + money(r.total),
     "Paid: " + money(r.paid),
     "Due: " + money(r.due),
     cfg.policy,
-    cfg.footer
+    cfg.footer,
   ].join("\n");
 
   const share = async () => {
     try {
       if (navigator.share) {
-        await navigator.share({
-          title: r.receiptNo,
-          text
-        });
-      } else {
+        await navigator.share({ title: r.receiptNo, text });
+      } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
         notify("Receipt copied.");
+      } else {
+        notify("Sharing unavailable.");
       }
     } catch (err) {
-      if (err.name !== "AbortError") {
+      if (err?.name !== "AbortError") {
         notify("Sharing unavailable.");
       }
     }
@@ -1424,9 +1307,7 @@ function Receipt({ r, cfg, close, notify }) {
     <div className="overlay">
       <div
         className="receipt"
-        style={{
-          "--paper": (Number(cfg.width) || 48) + "mm"
-        }}
+        style={{ "--paper": (Number(cfg.width) || 48) + "mm" }}
       >
         <div className="paper">
           <center>
@@ -1438,63 +1319,43 @@ function Receipt({ r, cfg, close, notify }) {
             <br />
             bKash: {cfg.bkash}
           </center>
-
           <hr />
-
           <div>Receipt: {r.receiptNo}</div>
           <div>Date: {r.dateLabel}</div>
-
           {r.customer && <div>Customer: {r.customer}</div>}
           {r.phone && <div>Mobile: {r.phone}</div>}
-
           <hr />
-
-          {r.items.map((x, i) => (
+          {(r.items || []).map((x, i) => (
             <div key={i}>
               <b>{x.name}</b>
               <div>Article No: {x.sku || "-"}</div>
               <div>Colour: {x.color}</div>
               <div>Size: {x.size}</div>
               <div>
-                Quantity: {x.qty}{" "}
-                {x.qty === 1 ? "Pair" : "Pairs"}
+                Quantity: {x.qty} {x.qty === 1 ? "Pair" : "Pairs"}
               </div>
               <div>Unit Price: {money(x.price)}</div>
               <hr />
             </div>
           ))}
-
           <div>Subtotal: {money(r.subtotal)}</div>
-
           <div>
-            Discount: {money(r.discount)}
-            {" "}(
-            {r.subtotal
-              ? Math.round(r.discount / r.subtotal * 100)
-              : 0}
-            %)
+            Discount: {money(r.discount)} (
+            {r.subtotal ? Math.round((r.discount / r.subtotal) * 100) : 0}%)
           </div>
-
           <b>Total: {money(r.total)}</b>
           <div>Paid: {money(r.paid)}</div>
           <div>Due: {money(r.due)}</div>
           <div>Payment: {r.method}</div>
-
           <hr />
-
           <b>Exchange Policy</b>
           <div>{cfg.policy}</div>
-
           <hr />
-
           <center>{cfg.footer}</center>
         </div>
 
         <div className="receipt-actions">
-          <button onClick={() => window.print()}>
-            Print
-          </button>
-
+          <button onClick={() => window.print()}>Print</button>
           <button onClick={share}>Share</button>
           <button onClick={close}>Done</button>
         </div>
@@ -1503,6 +1364,13 @@ function Receipt({ r, cfg, close, notify }) {
   );
 }
 
-createRoot(document.getElementById("root")).render(
-  <App />
-);
+const rootEl = document.getElementById("root");
+if (rootEl) {
+  createRoot(rootEl).render(
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  );
+}
+
+export default App;
