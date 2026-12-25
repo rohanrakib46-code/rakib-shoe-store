@@ -15,7 +15,4 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
-export const configured = Boolean(auth && db);
-export const bypassAuth = false;
 export const adminEmail = "rohanrakib46@gmail.com";
-export { app };
