@@ -63,7 +63,7 @@ const getCurrentWeekKey = () => {
   return `${temp.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
 };
 
-function SignaturePad({ value, onChange, height = 140 }) {
+function SignaturePad({ value, onChange, height = 130 }) {
   const canvasRef = useRef(null);
   const drawingRef = useRef(false);
 
@@ -892,7 +892,6 @@ export default function App() {
       monthlyCost,
       dailyProfit,
       monthlyProfit,
-      grossProfit: dailyProfit,
       expenseTotal,
       monthlyExpenseTotal,
       weeklySalaryTotal,
@@ -902,8 +901,6 @@ export default function App() {
       stockPairs,
       totalDue,
       dailyExpensesList,
-      weeklySalariesList,
-      monthlySalariesList,
     };
   }, [sales, expenses, salaries, products, customers]);
 
@@ -1640,7 +1637,15 @@ export default function App() {
             gap: 12,
           }}
         >
-          <div className="no-sig-print" style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <div
+            className="no-sig-print"
+            style={{
+              display: "flex",
+              gap: 10,
+              flexWrap: "wrap",
+              alignItems: "center",
+            }}
+          >
             <strong style={{ marginRight: "auto" }}>
               Salary Signature Pad & Slip
             </strong>
@@ -1798,3 +1803,25 @@ export default function App() {
                 key={e.id}
                 style={{
                   display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: 13,
+                  borderBottom: "1px dashed #e2e8f0",
+                  paddingBottom: 4,
+                }}
+              >
+                <span>{e.title}</span>
+                <b>{fmtBDT(e.amount)}</b>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <ThermalReceipt
+        receipt={lastReceipt}
+        config={STORE_CONFIG}
+        paperSize={paperSize}
+      />
+    </div>
+  );
+}
