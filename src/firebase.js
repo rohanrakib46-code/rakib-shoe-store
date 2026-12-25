@@ -3,13 +3,13 @@ import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyBFoYUFohHES802Msk20fwaMoKECAoryic",
+  apiKey: "NEW_API_KEY_HERE",
   authDomain: "rakib-shoe-store.firebaseapp.com",
   projectId: "rakib-shoe-store",
   storageBucket: "rakib-shoe-store.firebasestorage.app",
   messagingSenderId: "505215164272",
   appId: "1:505215164272:web:e0e44c2f57e988837f39b5",
-  measurementId: "G-9V3HYP3QT0"
+  measurementId: "G-9V3HYP3QT0",
 };
 
 const app = initializeApp(firebaseConfig);
