@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   signInWithEmailAndPassword,
   signOut,
@@ -10,7 +10,6 @@ import {
   updateDoc,
   deleteDoc,
   doc,
-  getDoc,
   onSnapshot,
   serverTimestamp,
 } from "firebase/firestore";
@@ -31,6 +30,8 @@ const STORE_CONFIG = {
   footerLine2: "Thank You........",
   requirePhoneForDue: true,
   warnBelowCost: true,
+  allowCashierExpense: true,
+  adminEmail: "rohanrakib46@gmail.com",
 };
 
 const fmtBDT = (n) => `৳${Number(n || 0).toLocaleString("en-BD")}`;
@@ -46,6 +47,139 @@ const EMPTY_PRODUCT = {
   imageUrl: "",
   variants: [{ size: "41", color: "Black", qty: 5 }],
 };
+
+const getCurrentMonthKey = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+
+const getCurrentWeekKey = () => {
+  const d = new Date();
+  const temp = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dayNum = temp.getUTCDay() || 7;
+  temp.setUTCDate(temp.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(temp.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((temp - yearStart) / 86400000 + 1) / 7);
+  return `${temp.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+};
+
+function SignaturePad({ value, onChange, height = 140 }) {
+  const canvasRef = useRef(null);
+  const drawingRef = useRef(false);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (value) {
+      const img = new Image();
+      img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      img.src = value;
+    }
+  }, [value]);
+
+  const getPos = (e) => {
+    const canvas = canvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    const clientX = e.touches?.[0]?.clientX ?? e.clientX;
+    const clientY = e.touches?.[0]?.clientY ?? e.clientY;
+    return {
+      x: ((clientX - rect.left) / rect.width) * canvas.width,
+      y: ((clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const startDraw = (e) => {
+    e.preventDefault();
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const pos = getPos(e);
+    drawingRef.current = true;
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(pos.x, pos.y);
+  };
+
+  const moveDraw = (e) => {
+    if (!drawingRef.current) return;
+    e.preventDefault();
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext("2d");
+    const pos = getPos(e);
+    ctx.lineTo(pos.x, pos.y);
+    ctx.stroke();
+  };
+
+  const endDraw = () => {
+    if (!drawingRef.current) return;
+    drawingRef.current = false;
+    const canvas = canvasRef.current;
+    if (canvas && onChange) {
+      onChange(canvas.toDataURL("image/png"));
+    }
+  };
+
+  const clearPad = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (onChange) onChange("");
+  };
+
+  return (
+    <div
+      style={{
+        border: "1px dashed #94a3b8",
+        borderRadius: 12,
+        padding: 10,
+        background: "#fff",
+      }}
+    >
+      <canvas
+        ref={canvasRef}
+        width={460}
+        height={height}
+        onMouseDown={startDraw}
+        onMouseMove={moveDraw}
+        onMouseUp={endDraw}
+        onMouseLeave={endDraw}
+        onTouchStart={startDraw}
+        onTouchMove={moveDraw}
+        onTouchEnd={endDraw}
+        style={{
+          width: "100%",
+          height,
+          borderRadius: 8,
+          touchAction: "none",
+          background: "#fff",
+          border: "1px solid #e2e8f0",
+        }}
+      />
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginTop: 8,
+        }}
+      >
+        <span style={{ fontSize: 12, color: "#64748b" }}>
+          নিচে স্টাফ/গ্রহীতার স্বাক্ষর করুন
+        </span>
+        <button type="button" className="btn btn-soft" onClick={clearPad}>
+          Clear Signature
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function ThermalReceipt({ receipt, config, paperSize = "58mm" }) {
   if (!receipt) return null;
@@ -173,7 +307,6 @@ function ThermalReceipt({ receipt, config, paperSize = "58mm" }) {
 export default function App() {
   const [authUser, setAuthUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
-  const [userRole, setUserRole] = useState("cashier");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState("");
@@ -183,11 +316,13 @@ export default function App() {
   const [paperSize, setPaperSize] = useState("58mm");
   const [errorMsg, setErrorMsg] = useState("");
   const [toast, setToast] = useState("");
+  const [showTodayBreakdown, setShowTodayBreakdown] = useState(false);
 
   const [products, setProducts] = useState([]);
   const [sales, setSales] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [expenses, setExpenses] = useState([]);
+  const [salaries, setSalaries] = useState([]);
 
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState("All");
@@ -210,7 +345,24 @@ export default function App() {
   const [expTitle, setExpTitle] = useState("");
   const [expAmount, setExpAmount] = useState("");
 
-  const isAdmin = userRole === "admin";
+  const [staffName, setStaffName] = useState("");
+  const [staffRole, setStaffRole] = useState("Salesman");
+  const [payCycle, setPayCycle] = useState("Weekly");
+  const [weekKey, setWeekKey] = useState(getCurrentWeekKey());
+  const [salaryMonth, setSalaryMonth] = useState(getCurrentMonthKey());
+  const [salaryAmount, setSalaryAmount] = useState("");
+  const [salaryNote, setSalaryNote] = useState("");
+  const [salarySignature, setSalarySignature] = useState("");
+  const [savingSalary, setSavingSalary] = useState(false);
+
+  const [selectedSalaryId, setSelectedSalaryId] = useState("");
+  const [editSigData, setEditSigData] = useState("");
+
+  const isAdmin =
+    Boolean(authUser?.email) &&
+    authUser.email.trim().toLowerCase() ===
+      STORE_CONFIG.adminEmail.trim().toLowerCase();
+  const canAddExpense = isAdmin || STORE_CONFIG.allowCashierExpense;
 
   const notify = (t) => {
     setToast(t);
@@ -218,22 +370,9 @@ export default function App() {
   };
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (u) => {
+    const unsub = onAuthStateChanged(auth, (u) => {
       setAuthUser(u || null);
-      if (!u) {
-        setUserRole("cashier");
-        setAuthReady(true);
-        return;
-      }
-      try {
-        const snap = await getDoc(doc(db, "users", u.uid));
-        const roleFromDb = snap.exists() ? snap.data()?.role : "cashier";
-        setUserRole(roleFromDb === "admin" ? "admin" : "cashier");
-      } catch {
-        setUserRole("cashier");
-      } finally {
-        setAuthReady(true);
-      }
+      setAuthReady(true);
     });
     return () => unsub();
   }, []);
@@ -276,12 +415,21 @@ export default function App() {
         ),
       onErr("Expenses")
     );
+    const u5 = onSnapshot(
+      collection(db, "salaries"),
+      (s) =>
+        setSalaries(
+          sortByDate(s.docs.map((d) => ({ id: d.id, ...d.data() })))
+        ),
+      onErr("Salaries")
+    );
 
     return () => {
       u1();
       u2();
       u3();
       u4();
+      u5();
     };
   }, [authReady, authUser]);
 
@@ -473,7 +621,6 @@ export default function App() {
         grouped.set(c.productId, arr);
       }
 
-      // বিক্রি হলে স্টক কমবে
       for (const [productId, list] of grouped.entries()) {
         const prod = products.find((p) => p.id === productId);
         if (!prod) continue;
@@ -546,19 +693,72 @@ export default function App() {
 
   const addExpense = async (e) => {
     e.preventDefault();
-    if (!isAdmin) return setErrorMsg("শুধু Admin খরচ যোগ করতে পারবে।");
+    if (!canAddExpense) return setErrorMsg("খরচ যোগ করার অনুমতি নেই।");
     if (!expTitle.trim() || !expAmount) return;
     try {
       await addDoc(collection(db, "expenses"), {
         title: expTitle.trim(),
         amount: Number(expAmount) || 0,
+        addedBy: authUser?.email || "",
         createdAt: serverTimestamp(),
       });
       setExpTitle("");
       setExpAmount("");
-      notify("খরচ যুক্ত হয়েছে");
+      notify("আজকের খরচ যুক্ত হয়েছে");
     } catch (err) {
       setErrorMsg(`Expense Failed: ${err?.message}`);
+    }
+  };
+
+  const addSalary = async (e) => {
+    e.preventDefault();
+    setErrorMsg("");
+    if (!staffName.trim() || !salaryAmount) return;
+    setSavingSalary(true);
+    try {
+      await addDoc(collection(db, "salaries"), {
+        staffName: staffName.trim(),
+        staffRole: staffRole.trim() || "Staff",
+        payCycle,
+        weekKey: weekKey || getCurrentWeekKey(),
+        month: salaryMonth || getCurrentMonthKey(),
+        amount: Math.max(0, Number(salaryAmount) || 0),
+        note: salaryNote.trim(),
+        signature: salarySignature || "",
+        addedBy: authUser?.email || "",
+        createdAt: serverTimestamp(),
+      });
+      setStaffName("");
+      setSalaryAmount("");
+      setSalaryNote("");
+      setSalarySignature("");
+      notify(`${payCycle} স্যালারি সেভ হয়েছে`);
+    } catch (err) {
+      setErrorMsg(`Salary Failed: ${err?.message}`);
+    } finally {
+      setSavingSalary(false);
+    }
+  };
+
+  const saveEntrySignature = async (id) => {
+    try {
+      await updateDoc(doc(db, "salaries", id), {
+        signature: editSigData || "",
+        signedAt: serverTimestamp(),
+      });
+      notify("স্বাক্ষর সেভ হয়েছে");
+    } catch (err) {
+      setErrorMsg(`Signature Update Failed: ${err?.message}`);
+    }
+  };
+
+  const deleteSalary = async (id) => {
+    try {
+      await deleteDoc(doc(db, "salaries", id));
+      if (selectedSalaryId === id) setSelectedSalaryId("");
+      notify("স্যালারি এন্ট্রি মুছে ফেলা হয়েছে");
+    } catch (err) {
+      setErrorMsg(`Delete Salary Failed: ${err?.message}`);
     }
   };
 
@@ -599,6 +799,8 @@ export default function App() {
     const todayStr = now.toDateString();
     const curMonth = now.getMonth();
     const curYear = now.getFullYear();
+    const curMonthKey = `${curYear}-${String(curMonth + 1).padStart(2, "0")}`;
+    const curWeekKey = getCurrentWeekKey();
 
     const getDate = (ts) => (ts?.toDate ? ts.toDate() : now);
     const isToday = (ts) => getDate(ts).toDateString() === todayStr;
@@ -617,6 +819,26 @@ export default function App() {
 
     const dailySalesList = sales.filter((s) => isToday(s.createdAt));
     const monthlySalesList = sales.filter((s) => isThisMonth(s.createdAt));
+    const dailyExpensesList = expenses.filter((e) => isToday(e.createdAt));
+    const monthlyExpensesList = expenses.filter((e) =>
+      isThisMonth(e.createdAt)
+    );
+
+    const weeklySalariesList = salaries.filter(
+      (s) => (s.weekKey || curWeekKey) === curWeekKey
+    );
+    const weeklySalaryTotal = weeklySalariesList.reduce(
+      (a, b) => a + (Number(b.amount) || 0),
+      0
+    );
+
+    const monthlySalariesList = salaries.filter(
+      (s) => (s.month || curMonthKey) === curMonthKey
+    );
+    const monthlySalaryTotal = monthlySalariesList.reduce(
+      (a, b) => a + (Number(b.amount) || 0),
+      0
+    );
 
     const dailySell = dailySalesList.reduce(
       (a, b) => a + (Number(b.total) || 0),
@@ -646,13 +868,14 @@ export default function App() {
       return a + p;
     }, 0);
 
-    const expenseTotal = expenses
-      .filter((e) => isToday(e.createdAt))
-      .reduce((a, b) => a + (Number(b.amount) || 0), 0);
-
-    const monthlyExpenseTotal = expenses
-      .filter((e) => isThisMonth(e.createdAt))
-      .reduce((a, b) => a + (Number(b.amount) || 0), 0);
+    const expenseTotal = dailyExpensesList.reduce(
+      (a, b) => a + (Number(b.amount) || 0),
+      0
+    );
+    const monthlyExpenseTotal = monthlyExpensesList.reduce(
+      (a, b) => a + (Number(b.amount) || 0),
+      0
+    );
 
     const stockPairs = products.reduce(
       (a, p) =>
@@ -660,10 +883,7 @@ export default function App() {
         (p.variants || []).reduce((x, v) => x + (Number(v.qty) || 0), 0),
       0
     );
-    const totalDue = customers.reduce(
-      (a, c) => a + (Number(c.due) || 0),
-      0
-    );
+    const totalDue = customers.reduce((a, c) => a + (Number(c.due) || 0), 0);
 
     return {
       dailySell,
@@ -675,12 +895,22 @@ export default function App() {
       grossProfit: dailyProfit,
       expenseTotal,
       monthlyExpenseTotal,
+      weeklySalaryTotal,
+      monthlySalaryTotal,
       netProfit: dailyProfit - expenseTotal,
-      monthlyNetProfit: monthlyProfit - monthlyExpenseTotal,
+      monthlyNetProfit: monthlyProfit - monthlyExpenseTotal - monthlySalaryTotal,
       stockPairs,
       totalDue,
+      dailyExpensesList,
+      weeklySalariesList,
+      monthlySalariesList,
     };
-  }, [sales, expenses, products, customers]);
+  }, [sales, expenses, salaries, products, customers]);
+
+  const selectedSalary = useMemo(
+    () => salaries.find((s) => s.id === selectedSalaryId) || null,
+    [salaries, selectedSalaryId]
+  );
 
   if (!authReady) {
     return (
@@ -705,7 +935,7 @@ export default function App() {
       >
         <h2 style={{ margin: "0 0 4px" }}>{STORE_CONFIG.shopName} Login</h2>
         <div style={{ fontSize: 12, color: "#64748b", marginBottom: 14 }}>
-          {STORE_CONFIG.area} • Admin & Cashier
+          {STORE_CONFIG.area} • Admin Login
         </div>
         <form onSubmit={handleLogin} style={{ display: "grid", gap: 10 }}>
           <input
@@ -754,6 +984,9 @@ export default function App() {
         body { margin: 0; background: #f8fafc; color: #0f172a; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
         .app-root { max-width: 1140px; margin: 0 auto; padding: 16px; }
         .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 16px; }
+        .kpi-click { cursor: pointer; text-align: left; width: 100%; transition: border-color .15s, transform .1s; }
+        .kpi-click:hover { border-color: #0f172a; }
+        .breakdown-box { margin-top: 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 14px; padding: 14px; }
         .err-box { background: #fef2f2; border: 1px solid #ef4444; color: #991b1b; border-radius: 12px; padding: 12px; margin-top: 12px; font-size: 13px; font-weight: 700; }
         .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
         .nav { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
@@ -772,6 +1005,13 @@ export default function App() {
         .prod-card { border: 1px solid #e2e8f0; border-radius: 14px; padding: 12px; background: #fff; display: flex; flex-direction: column; gap: 10px; }
         .var-list { display: flex; flex-wrap: wrap; gap: 6px; }
         .var-pill { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 9px; padding: 5px 9px; font-size: 12px; font-weight: 600; cursor: pointer; }
+        .sig-slip { background: #fff; border: 1px solid #cbd5e1; border-radius: 14px; padding: 16px; max-width: 520px; }
+        @media print {
+          .sig-print-only * { visibility: hidden; }
+          .sig-slip, .sig-slip * { visibility: visible; }
+          .sig-slip { position: fixed; left: 0; top: 0; width: 100%; max-width: 100%; border: 0; }
+          .no-sig-print { display: none !important; }
+        }
       `}</style>
 
       <div className="panel topbar no-print">
@@ -780,10 +1020,17 @@ export default function App() {
             {STORE_CONFIG.shopName} — POS
           </h1>
           <div style={{ fontSize: 12, color: "#64748b" }}>
-            {authUser.email} • Role: <b>{userRole.toUpperCase()}</b>
+            {authUser.email} • <b>{isAdmin ? "ADMIN" : "STAFF"}</b>
           </div>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: 8,
+            alignItems: "center",
+            flexWrap: "wrap",
+          }}
+        >
           {toast && (
             <span
               style={{
@@ -832,51 +1079,57 @@ export default function App() {
         >
           Customers ({customers.length})
         </button>
-        {isAdmin && (
-          <button
-            className={tab === "reports" ? "active" : ""}
-            onClick={() => setTab("reports")}
-          >
-            Profit & Expenses
-          </button>
-        )}
+        <button
+          className={tab === "salary" ? "active" : ""}
+          onClick={() => setTab("salary")}
+        >
+          Staff Salary ({salaries.length})
+        </button>
+        <button
+          className={tab === "signature" ? "active" : ""}
+          onClick={() => setTab("signature")}
+        >
+          Signature
+        </button>
+        <button
+          className={tab === "reports" ? "active" : ""}
+          onClick={() => setTab("reports")}
+        >
+          Daily Expense & Profit
+        </button>
       </div>
 
       <div className="kpis no-print">
-        <div className="panel">
-          <div style={{ fontSize: 12, color: "#64748b" }}>আজকের বিক্রি</div>
+        <button
+          type="button"
+          className="panel kpi-click"
+          onClick={() => setShowTodayBreakdown((v) => !v)}
+        >
+          <div style={{ fontSize: 12, color: "#64748b" }}>
+            আজকের বিক্রি (ক্লিক করুন)
+          </div>
           <div style={{ fontSize: 20, fontWeight: 800 }}>
             {fmtBDT(stats.dailySell)}
           </div>
-        </div>
+        </button>
         <div className="panel">
           <div style={{ fontSize: 12, color: "#64748b" }}>মাসিক বিক্রি</div>
           <div style={{ fontSize: 20, fontWeight: 800 }}>
             {fmtBDT(stats.monthlySell)}
           </div>
         </div>
-        {isAdmin && (
-          <>
-            <div className="panel">
-              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের কস্ট</div>
-              <div style={{ fontSize: 20, fontWeight: 800 }}>
-                {fmtBDT(stats.dailyCost)}
-              </div>
-            </div>
-            <div className="panel">
-              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের প্রফিট</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: "#059669" }}>
-                {fmtBDT(stats.dailyProfit)}
-              </div>
-            </div>
-            <div className="panel">
-              <div style={{ fontSize: 12, color: "#64748b" }}>নেট প্রফিট</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: "#059669" }}>
-                {fmtBDT(stats.netProfit)}
-              </div>
-            </div>
-          </>
-        )}
+        <div className="panel">
+          <div style={{ fontSize: 12, color: "#64748b" }}>সাপ্তাহিক স্যালারি</div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a" }}>
+            {fmtBDT(stats.weeklySalaryTotal)}
+          </div>
+        </div>
+        <div className="panel">
+          <div style={{ fontSize: 12, color: "#64748b" }}>মাসিক স্যালারি</div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a" }}>
+            {fmtBDT(stats.monthlySalaryTotal)}
+          </div>
+        </div>
         <div className="panel">
           <div style={{ fontSize: 12, color: "#64748b" }}>মোট স্টক</div>
           <div style={{ fontSize: 20, fontWeight: 800 }}>
@@ -890,6 +1143,60 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {showTodayBreakdown && (
+        <div className="breakdown-box no-print">
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              marginBottom: 8,
+            }}
+          >
+            <strong>আজকের হিসাব (Cost, Profit & Expense)</strong>
+            <button
+              type="button"
+              className="btn btn-soft"
+              onClick={() => setShowTodayBreakdown(false)}
+            >
+              বন্ধ করুন
+            </button>
+          </div>
+          <div className="kpis" style={{ marginTop: 0 }}>
+            <div className="panel">
+              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের বিক্রি</div>
+              <div style={{ fontSize: 18, fontWeight: 800 }}>
+                {fmtBDT(stats.dailySell)}
+              </div>
+            </div>
+            <div className="panel">
+              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের কস্ট</div>
+              <div style={{ fontSize: 18, fontWeight: 800 }}>
+                {fmtBDT(stats.dailyCost)}
+              </div>
+            </div>
+            <div className="panel">
+              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের প্রফিট</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: "#059669" }}>
+                {fmtBDT(stats.dailyProfit)}
+              </div>
+            </div>
+            <div className="panel">
+              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের খরচ</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: "#b91c1c" }}>
+                {fmtBDT(stats.expenseTotal)}
+              </div>
+            </div>
+            <div className="panel">
+              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের নেট</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a" }}>
+                {fmtBDT(stats.netProfit)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {tab === "pos" && (
         <div className="layout-pos">
@@ -1064,16 +1371,14 @@ export default function App() {
                 value={form.barcode}
                 onChange={(e) => setForm({ ...form, barcode: e.target.value })}
               />
-              {isAdmin && (
-                <input
-                  type="number"
-                  placeholder="কস্ট ৳"
-                  value={form.costPrice}
-                  onChange={(e) =>
-                    setForm({ ...form, costPrice: e.target.value })
-                  }
-                />
-              )}
+              <input
+                type="number"
+                placeholder="কস্ট ৳"
+                value={form.costPrice}
+                onChange={(e) =>
+                  setForm({ ...form, costPrice: e.target.value })
+                }
+              />
               <input
                 required
                 type="number"
@@ -1198,7 +1503,244 @@ export default function App() {
         </div>
       )}
 
-      {tab === "reports" && isAdmin && (
+      {tab === "salary" && (
+        <div
+          className="panel no-print"
+          style={{
+            marginTop: 14,
+            display: "flex",
+            flexDirection: "column",
+            gap: 12,
+          }}
+        >
+          <form
+            onSubmit={addSalary}
+            style={{ display: "flex", flexDirection: "column", gap: 10 }}
+          >
+            <div className="grid-form">
+              <input
+                required
+                placeholder="স্টাফের নাম"
+                value={staffName}
+                onChange={(e) => setStaffName(e.target.value)}
+              />
+              <input
+                placeholder="পদবি (যেমন: Salesman, Cashier)"
+                value={staffRole}
+                onChange={(e) => setStaffRole(e.target.value)}
+              />
+              <select
+                value={payCycle}
+                onChange={(e) => setPayCycle(e.target.value)}
+              >
+                <option value="Weekly">Weekly</option>
+                <option value="Monthly">Monthly</option>
+              </select>
+              <input
+                placeholder="সপ্তাহ (যেমন: 2026-W52)"
+                value={weekKey}
+                onChange={(e) => setWeekKey(e.target.value)}
+              />
+              <input
+                type="month"
+                value={salaryMonth}
+                onChange={(e) => setSalaryMonth(e.target.value)}
+              />
+              <input
+                required
+                type="number"
+                placeholder="বেতন ৳"
+                value={salaryAmount}
+                onChange={(e) => setSalaryAmount(e.target.value)}
+              />
+              <input
+                placeholder="নোট (ঐচ্ছিক)"
+                value={salaryNote}
+                onChange={(e) => setSalaryNote(e.target.value)}
+              />
+            </div>
+
+            <SignaturePad
+              value={salarySignature}
+              onChange={setSalarySignature}
+              height={120}
+            />
+
+            <button
+              type="submit"
+              className="btn btn-dark"
+              disabled={savingSalary}
+            >
+              {savingSalary ? "Saving..." : `${payCycle} Salary যোগ করুন`}
+            </button>
+          </form>
+
+          <div style={{ fontSize: 13 }}>
+            এই সপ্তাহের স্যালারি: <b>{fmtBDT(stats.weeklySalaryTotal)}</b> • এই
+            মাসের মোট স্যালারি: <b>{fmtBDT(stats.monthlySalaryTotal)}</b>
+          </div>
+
+          {salaries.length === 0 && (
+            <div style={{ fontSize: 13, color: "#64748b" }}>
+              এখনো কোনো স্টাফ স্যালারি যুক্ত হয়নি।
+            </div>
+          )}
+
+          {salaries.map((s) => (
+            <div
+              key={s.id}
+              className="prod-card"
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+              }}
+            >
+              <div>
+                <strong>{s.staffName}</strong> ({s.staffRole || "Staff"}) •{" "}
+                <b>{s.payCycle || "Weekly"}</b> • <span>{s.weekKey || s.month}</span>{" "}
+                • <b>{fmtBDT(s.amount)}</b>
+                {s.signature ? " • Signed ✓" : " • No Signature"}
+                {s.note ? ` — ${s.note}` : ""}
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-soft"
+                  onClick={() => {
+                    setSelectedSalaryId(s.id);
+                    setEditSigData(s.signature || "");
+                    setTab("signature");
+                  }}
+                >
+                  Signature
+                </button>
+                {isAdmin && (
+                  <button
+                    className="btn btn-red"
+                    onClick={() => deleteSalary(s.id)}
+                  >
+                    মুছুন
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "signature" && (
+        <div
+          className="panel sig-print-only"
+          style={{
+            marginTop: 14,
+            display: "flex",
+            flexDirection: "column",
+            gap: 12,
+          }}
+        >
+          <div className="no-sig-print" style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <strong style={{ marginRight: "auto" }}>
+              Salary Signature Pad & Slip
+            </strong>
+            <select
+              value={selectedSalaryId}
+              onChange={(e) => {
+                const id = e.target.value;
+                setSelectedSalaryId(id);
+                const hit = salaries.find((x) => x.id === id);
+                setEditSigData(hit?.signature || "");
+              }}
+              style={{ maxWidth: 320 }}
+            >
+              <option value="">-- স্টাফ স্যালারি এন্ট্রি সিলেক্ট করুন --</option>
+              {salaries.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.staffName} ({s.payCycle || "Weekly"} • {s.weekKey || s.month} •{" "}
+                  {fmtBDT(s.amount)})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {selectedSalary ? (
+            <div className="sig-slip">
+              <div style={{ fontWeight: 900, fontSize: 16 }}>
+                {STORE_CONFIG.shopName} — Salary Voucher
+              </div>
+              <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                {STORE_CONFIG.addressLine1}, {STORE_CONFIG.shopNo},{" "}
+                {STORE_CONFIG.area}
+              </div>
+              <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.7 }}>
+                <div>
+                  স্টাফ: <b>{selectedSalary.staffName}</b> (
+                  {selectedSalary.staffRole || "Staff"})
+                </div>
+                <div>
+                  ধরন: <b>{selectedSalary.payCycle || "Weekly"}</b> • পিরিয়ড:{" "}
+                  <b>{selectedSalary.weekKey || selectedSalary.month}</b>
+                </div>
+                <div>
+                  বেতন: <b>{fmtBDT(selectedSalary.amount)}</b>
+                </div>
+                {selectedSalary.note && (
+                  <div>নোট: {selectedSalary.note}</div>
+                )}
+              </div>
+
+              <div className="no-sig-print" style={{ marginTop: 12 }}>
+                <SignaturePad
+                  value={editSigData}
+                  onChange={setEditSigData}
+                  height={130}
+                />
+                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-green"
+                    onClick={() => saveEntrySignature(selectedSalary.id)}
+                  >
+                    স্বাক্ষর সেভ করুন
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-dark"
+                    onClick={() => window.print()}
+                  >
+                    ভাউচার প্রিন্ট
+                  </button>
+                </div>
+              </div>
+
+              {editSigData && (
+                <div style={{ marginTop: 14 }}>
+                  <img
+                    src={editSigData}
+                    alt="Signature"
+                    style={{
+                      maxWidth: 260,
+                      maxHeight: 90,
+                      borderBottom: "1px solid #0f172a",
+                    }}
+                  />
+                  <div style={{ fontSize: 12, fontWeight: 700, marginTop: 4 }}>
+                    Receiver Signature
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div style={{ fontSize: 13, color: "#64748b" }}>
+              উপর থেকে কোনো স্টাফ স্যালারি এন্ট্রি সিলেক্ট করুন (অথবা Staff
+              Salary ট্যাবের পাশে Signature বাটনে চাপুন)।
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "reports" && (
         <div
           className="panel no-print"
           style={{
@@ -1211,7 +1753,7 @@ export default function App() {
           <form onSubmit={addExpense} className="grid-form">
             <input
               required
-              placeholder="খরচের বিবরণ"
+              placeholder="আজকের খরচের বিবরণ (যেমন: চা/নাস্তা, ব্যাগ, ভাড়া)"
               value={expTitle}
               onChange={(e) => setExpTitle(e.target.value)}
             />
@@ -1223,13 +1765,14 @@ export default function App() {
               onChange={(e) => setExpAmount(e.target.value)}
             />
             <button type="submit" className="btn btn-dark">
-              খরচ যোগ করুন
+              Daily Expense যোগ করুন
             </button>
           </form>
+
           <div>
             আজকের বিক্রি: <b>{fmtBDT(stats.dailySell)}</b> • আজকের কস্ট:{" "}
-            <b>{fmtBDT(stats.dailyCost)}</b> • গ্রস প্রফিট:{" "}
-            <b>{fmtBDT(stats.grossProfit)}</b> • খরচ:{" "}
+            <b>{fmtBDT(stats.dailyCost)}</b> • আজকের প্রফিট:{" "}
+            <b>{fmtBDT(stats.dailyProfit)}</b> • আজকের খরচ:{" "}
             <b>{fmtBDT(stats.expenseTotal)}</b> • নেট প্রফিট:{" "}
             <b>{fmtBDT(stats.netProfit)}</b>
           </div>
@@ -1237,17 +1780,21 @@ export default function App() {
             মাসিক বিক্রি: <b>{fmtBDT(stats.monthlySell)}</b> • মাসিক কস্ট:{" "}
             <b>{fmtBDT(stats.monthlyCost)}</b> • মাসিক প্রফিট:{" "}
             <b>{fmtBDT(stats.monthlyProfit)}</b> • মাসিক খরচ:{" "}
-            <b>{fmtBDT(stats.monthlyExpenseTotal)}</b> • মাসিক নেট:{" "}
+            <b>{fmtBDT(stats.monthlyExpenseTotal)}</b> • সাপ্তাহিক স্যালারি:{" "}
+            <b>{fmtBDT(stats.weeklySalaryTotal)}</b> • মাসিক স্যালারি:{" "}
+            <b>{fmtBDT(stats.monthlySalaryTotal)}</b> • মাসিক নেট:{" "}
             <b>{fmtBDT(stats.monthlyNetProfit)}</b>
           </div>
-        </div>
-      )}
 
-      <ThermalReceipt
-        receipt={lastReceipt}
-        config={STORE_CONFIG}
-        paperSize={paperSize}
-      />
-    </div>
-  );
-}
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <strong>আজকের খরচের তালিকা</strong>
+            {stats.dailyExpensesList.length === 0 && (
+              <div style={{ fontSize: 13, color: "#64748b" }}>
+                আজকে কোনো খরচ যোগ হয়নি।
+              </div>
+            )}
+            {stats.dailyExpensesList.map((e) => (
+              <div
+                key={e.id}
+                style={{
+                  display: "flex",
