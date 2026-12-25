@@ -3,7 +3,7 @@ import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 
 const firebaseConfig = {
-  apiKey: "NEW_API_KEY_HERE",
+  apiKey: "YOUR_REAL_FIREBASE_API_KEY",
   authDomain: "rakib-shoe-store.firebaseapp.com",
   projectId: "rakib-shoe-store",
   storageBucket: "rakib-shoe-store.firebasestorage.app",
