@@ -1,9 +1,8 @@
 import { initializeApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 
 const firebaseConfig = {
-  apiKey: "YOUR_REAL_FIREBASE_API_KEY",
+  apiKey: "AIzaSyBFoYUFohHES802Msk20fwaMoKECAoryic",
   authDomain: "rakib-shoe-store.firebaseapp.com",
   projectId: "rakib-shoe-store",
   storageBucket: "rakib-shoe-store.firebasestorage.app",
@@ -12,8 +11,21 @@ const firebaseConfig = {
   measurementId: "G-9V3HYP3QT0",
 };
 
-const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
-export const db = getFirestore(app);
-export const configured = Boolean(auth && db);
+let app = null;
+let db = null;
+let configured = false;
+
+try {
+  app = initializeApp(firebaseConfig);
+  db = getFirestore(app);
+  configured = true;
+} catch {
+  app = null;
+  db = null;
+  configured = false;
+}
+
+export const auth = null;
+export const bypassAuth = true;
 export const adminEmail = "rohanrakib46@gmail.com";
+export { app, db, configured };
