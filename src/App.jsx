@@ -1,1837 +1,1508 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
 import {
-  signInWithEmailAndPassword,
-  signOut,
   onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut
 } from "firebase/auth";
 import {
   collection,
-  addDoc,
-  updateDoc,
-  deleteDoc,
   doc,
   onSnapshot,
-  serverTimestamp,
+  runTransaction,
+  setDoc,
+  serverTimestamp
 } from "firebase/firestore";
-import { auth, db } from "./firebase";
+import { auth, db, configured, adminEmail } from "./firebase";
+import "./style.css";
 
-const STORE_CONFIG = {
-  brandHeader: "BATA",
-  shopName: "Rakib Shoe",
-  addressLine1: "Alongkar Shopping Complex",
-  addressLine2: "Under ground Floor",
-  shopNo: "Shop No:30",
-  area: "Pahartoli Chattogram",
+const collections = [
+  "products", "sales", "customers", "expenses",
+  "staff", "salaries", "suppliers", "movements", "payments"
+];
+
+const defaultSettings = {
+  brand: "BATA",
+  shop: "RAKIB SHOE",
+  address:
+    "Alongkar Shopping Complex, Underground Floor, Shop No. 30, Pahartali, Chattogram",
   tel: "01750804210",
   bkash: "01975657103",
-  policyText:
-    "[Exchange] এর সকল প্রকার সুবিধা আছে; মাল এর পরিবর্তে মাল । Cash Back এর কোন system নাই! ব্যবহার করা পণ্য ফেরত যোগ্য নয়।",
-  footerLine1: "You will come again",
-  footerLine2: "Thank You........",
-  requirePhoneForDue: true,
-  warnBelowCost: true,
-  allowCashierExpense: true,
-  adminEmail: "rohanrakib46@gmail.com",
+  width: "48",
+  policy:
+    "Exchange is available for unused products. No cash refunds. Used products are not eligible for return or exchange.",
+  footer: "Thank you for shopping with us! Please visit again."
 };
 
-const fmtBDT = (n) => `৳${Number(n || 0).toLocaleString("en-BD")}`;
+const money = n =>
+  "BDT " + Number(n || 0).toLocaleString("en-US");
 
-const EMPTY_PRODUCT = {
-  brand: "Bata",
+const date = () =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
+
+const stamp = () =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Dhaka",
+    dateStyle: "short",
+    timeStyle: "short"
+  }).format(new Date());
+
+const newId = () => doc(collection(db, "sales")).id;
+
+const num = v => {
+  const n = Number(v);
+  if (v === "" || !Number.isFinite(n) || n < 0) {
+    throw Error("Enter a valid non-negative number.");
+  }
+  return n;
+};
+
+const base = () => ({
+  day: date(),
+  createdAt: serverTimestamp(),
+  createdIso: new Date().toISOString()
+});
+
+const emptyProduct = {
   name: "",
-  category: "Men",
+  brand: "Bata",
   sku: "",
   barcode: "",
-  costPrice: "",
-  sellPrice: "",
-  imageUrl: "",
-  variants: [{ size: "41", color: "Black", qty: 5 }],
+  category: "Men",
+  cost: "",
+  price: "",
+  size: "",
+  color: "",
+  stock: ""
 };
 
-const getCurrentMonthKey = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-};
-
-const getCurrentWeekKey = () => {
-  const d = new Date();
-  const temp = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  const dayNum = temp.getUTCDay() || 7;
-  temp.setUTCDate(temp.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(temp.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil(((temp - yearStart) / 86400000 + 1) / 7);
-  return `${temp.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
-};
-
-function SignaturePad({ value, onChange, height = 130 }) {
-  const canvasRef = useRef(null);
-  const drawingRef = useRef(false);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (value) {
-      const img = new Image();
-      img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      img.src = value;
-    }
-  }, [value]);
-
-  const getPos = (e) => {
-    const canvas = canvasRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const clientX = e.touches?.[0]?.clientX ?? e.clientX;
-    const clientY = e.touches?.[0]?.clientY ?? e.clientY;
-    return {
-      x: ((clientX - rect.left) / rect.width) * canvas.width,
-      y: ((clientY - rect.top) / rect.height) * canvas.height,
-    };
-  };
-
-  const startDraw = (e) => {
-    e.preventDefault();
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    const pos = getPos(e);
-    drawingRef.current = true;
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(pos.x, pos.y);
-  };
-
-  const moveDraw = (e) => {
-    if (!drawingRef.current) return;
-    e.preventDefault();
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext("2d");
-    const pos = getPos(e);
-    ctx.lineTo(pos.x, pos.y);
-    ctx.stroke();
-  };
-
-  const endDraw = () => {
-    if (!drawingRef.current) return;
-    drawingRef.current = false;
-    const canvas = canvasRef.current;
-    if (canvas && onChange) {
-      onChange(canvas.toDataURL("image/png"));
-    }
-  };
-
-  const clearPad = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (onChange) onChange("");
-  };
-
-  return (
-    <div
-      style={{
-        border: "1px dashed #94a3b8",
-        borderRadius: 12,
-        padding: 10,
-        background: "#fff",
-      }}
-    >
-      <canvas
-        ref={canvasRef}
-        width={460}
-        height={height}
-        onMouseDown={startDraw}
-        onMouseMove={moveDraw}
-        onMouseUp={endDraw}
-        onMouseLeave={endDraw}
-        onTouchStart={startDraw}
-        onTouchMove={moveDraw}
-        onTouchEnd={endDraw}
-        style={{
-          width: "100%",
-          height,
-          borderRadius: 8,
-          touchAction: "none",
-          background: "#fff",
-          border: "1px solid #e2e8f0",
-        }}
+const fields = (obj, set, items) =>
+  items.map(([key, label, type]) => (
+    <label key={key}>
+      {label}
+      <input
+        type={type || "text"}
+        value={obj[key] ?? ""}
+        onChange={e =>
+          set({ ...obj, [key]: e.target.value })
+        }
       />
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginTop: 8,
-        }}
-      >
-        <span style={{ fontSize: 12, color: "#64748b" }}>
-          নিচে স্টাফ/গ্রহীতার স্বাক্ষর করুন
-        </span>
-        <button type="button" className="btn btn-soft" onClick={clearPad}>
-          Clear Signature
-        </button>
-      </div>
-    </div>
-  );
-}
+    </label>
+  ));
 
-function ThermalReceipt({ receipt, config, paperSize = "58mm" }) {
-  if (!receipt) return null;
-
-  const firstItem = receipt.items?.[0] || {};
-  const totalPairs = (receipt.items || []).reduce(
-    (s, it) => s + (Number(it.qty) || 0),
-    0
-  );
-  const discountPct =
-    Number(receipt.subtotal) > 0
-      ? Math.round(
-          ((Number(receipt.discount) || 0) / Number(receipt.subtotal)) * 100
-        )
-      : 0;
-  const dateFormatted =
-    receipt.time ||
-    new Date(receipt.createdAt || Date.now()).toLocaleDateString("en-GB");
-
-  return (
-    <div className="rkb-receipt-wrap">
-      <style>{`
-        .rkb-receipt-wrap {
-          background: #fff;
-          color: #111827;
-          border: 1px solid #cbd5e1;
-          border-radius: 12px;
-          padding: 14px;
-          max-width: 340px;
-          margin: 14px auto 0;
-          font-family: system-ui, -apple-system, "Noto Sans Bengali", sans-serif;
-        }
-        .rkb-center { text-align: center; }
-        .rkb-brand { font-size: 16px; font-weight: 900; letter-spacing: 0.04em; }
-        .rkb-shop { font-size: 15px; font-weight: 800; margin-top: 2px; }
-        .rkb-addr, .rkb-contacts { font-size: 12px; font-weight: 700; line-height: 1.4; }
-        .rkb-contacts { margin-top: 6px; font-weight: 800; }
-        .rkb-policy { font-size: 11.5px; font-weight: 700; line-height: 1.45; margin-top: 8px; text-align: left; }
-        .rkb-lines { margin-top: 10px; font-size: 12.5px; font-weight: 800; line-height: 1.55; text-align: left; }
-        .rkb-items { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #64748b; font-size: 11.5px; font-weight: 600; }
-        .rkb-footer { margin-top: 10px; text-align: center; font-size: 12px; font-weight: 800; line-height: 1.4; }
-        .rkb-print-btn { width: 100%; margin-top: 12px; padding: 10px 12px; border: 0; border-radius: 10px; background: #0f172a; color: #fff; font-weight: 800; cursor: pointer; }
-        @media print {
-          body * { visibility: hidden; }
-          .rkb-receipt-wrap, .rkb-receipt-wrap * { visibility: visible; }
-          .rkb-receipt-wrap {
-            position: fixed;
-            left: 0;
-            top: 0;
-            width: ${paperSize};
-            max-width: ${paperSize};
-            margin: 0;
-            padding: 4px;
-            border: 0;
-            border-radius: 0;
-          }
-          .rkb-print-btn { display: none !important; }
-        }
-      `}</style>
-
-      <div className="rkb-center">
-        <div className="rkb-brand">{config.brandHeader}</div>
-        <div className="rkb-shop">{config.shopName}</div>
-        <div className="rkb-addr">{config.addressLine1}</div>
-        <div className="rkb-addr">{config.addressLine2}</div>
-        <div className="rkb-addr">{config.shopNo}</div>
-        <div className="rkb-addr">{config.area}</div>
-        <div className="rkb-contacts">
-          <div>Tel : {config.tel}</div>
-          <div>Bkash : {config.bkash}</div>
-        </div>
-      </div>
-
-      <div className="rkb-policy">{config.policyText}</div>
-
-      <div className="rkb-lines">
-        <div>
-          * C.NAME :{" "}
-          {receipt.customerPhone && receipt.customerPhone !== "-"
-            ? receipt.customerPhone
-            : receipt.customerName}
-        </div>
-        <div>
-          * ART NO :{" "}
-          {firstItem.sku || firstItem.barcode || firstItem.name || "-"}
-        </div>
-        <div>* Amount : {Number(receipt.subtotal || receipt.total || 0)}tk</div>
-        <div>* Discount : {discountPct}%</div>
-        <div>* Size No : {firstItem.size || "-"}</div>
-        <div>* Pair No : {totalPairs}pair</div>
-        <div>* Total Bil : {Number(receipt.total || 0)}tk</div>
-        <div>* Date No : {dateFormatted}</div>
-        {Number(receipt.due) > 0 && (
-          <div>* Due Bil : {Number(receipt.due)}tk</div>
-        )}
-      </div>
-
-      {(receipt.items || []).length > 1 && (
-        <div className="rkb-items">
-          {receipt.items.map((it, idx) => (
-            <div key={idx}>
-              {it.brand} {it.name} ({it.color || "-"}, Sz {it.size}) × {it.qty} ={" "}
-              {Number(it.sellPrice || it.price || 0) * Number(it.qty || 1)}tk
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="rkb-footer">
-        <div>{config.footerLine1}</div>
-        <div>{config.footerLine2}</div>
-      </div>
-
-      <button
-        type="button"
-        className="rkb-print-btn"
-        onClick={() => window.print()}
-      >
-        {paperSize} রিসিট প্রিন্ট করুন
-      </button>
-    </div>
-  );
-}
-
-export default function App() {
-  const [authUser, setAuthUser] = useState(null);
-  const [authReady, setAuthReady] = useState(false);
+function App() {
+  const [user, setUser] = useState(null);
+  const [ready, setReady] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [authError, setAuthError] = useState("");
-  const [loggingIn, setLoggingIn] = useState(false);
-
-  const [tab, setTab] = useState("pos");
-  const [paperSize, setPaperSize] = useState("58mm");
-  const [errorMsg, setErrorMsg] = useState("");
-  const [toast, setToast] = useState("");
-  const [showTodayBreakdown, setShowTodayBreakdown] = useState(false);
-
-  const [products, setProducts] = useState([]);
-  const [sales, setSales] = useState([]);
-  const [customers, setCustomers] = useState([]);
-  const [expenses, setExpenses] = useState([]);
-  const [salaries, setSalaries] = useState([]);
-
-  const [search, setSearch] = useState("");
-  const [catFilter, setCatFilter] = useState("All");
-
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [data, setData] = useState({});
+  const [settings, setSettings] = useState(defaultSettings);
+  const [tab, setTab] = useState("Dashboard");
+  const [product, setProduct] = useState(emptyProduct);
   const [cart, setCart] = useState([]);
-  const [customerPhone, setCustomerPhone] = useState("");
-  const [customerName, setCustomerName] = useState("");
-  const [customerTag, setCustomerTag] = useState("Permanent");
-  const [paymentMethod, setPaymentMethod] = useState("Cash");
-  const [paidInput, setPaidInput] = useState("");
-  const [discountInput, setDiscountInput] = useState("");
-  const [lastReceipt, setLastReceipt] = useState(null);
+  const [search, setSearch] = useState("");
+  const [phone, setPhone] = useState("");
+  const [customer, setCustomer] = useState("");
+  const [paid, setPaid] = useState("");
+  const [discount, setDiscount] = useState("");
+  const [method, setMethod] = useState("Cash");
+  const [receipt, setReceipt] = useState(null);
+  const [form, setForm] = useState({});
+  const [stockEdit, setStockEdit] = useState(null);
+  const [reportDay, setReportDay] = useState(date());
 
-  const [form, setForm] = useState(EMPTY_PRODUCT);
-  const [vSize, setVSize] = useState("41");
-  const [vColor, setVColor] = useState("Black");
-  const [vQty, setVQty] = useState("3");
-  const [saving, setSaving] = useState(false);
+  const pending = useRef(null);
+  const lock = useRef(false);
 
-  const [expTitle, setExpTitle] = useState("");
-  const [expAmount, setExpAmount] = useState("");
-
-  const [staffName, setStaffName] = useState("");
-  const [staffRole, setStaffRole] = useState("Salesman");
-  const [payCycle, setPayCycle] = useState("Weekly");
-  const [weekKey, setWeekKey] = useState(getCurrentWeekKey());
-  const [salaryMonth, setSalaryMonth] = useState(getCurrentMonthKey());
-  const [salaryAmount, setSalaryAmount] = useState("");
-  const [salaryNote, setSalaryNote] = useState("");
-  const [salarySignature, setSalarySignature] = useState("");
-  const [savingSalary, setSavingSalary] = useState(false);
-
-  const [selectedSalaryId, setSelectedSalaryId] = useState("");
-  const [editSigData, setEditSigData] = useState("");
-
-  const isAdmin =
-    Boolean(authUser?.email) &&
-    authUser.email.trim().toLowerCase() ===
-      STORE_CONFIG.adminEmail.trim().toLowerCase();
-  const canAddExpense = isAdmin || STORE_CONFIG.allowCashierExpense;
-
-  const notify = (t) => {
-    setToast(t);
-    setTimeout(() => setToast(""), 2600);
-  };
+  const admin =
+    !!user &&
+    user.emailVerified &&
+    user.email?.toLowerCase() === adminEmail;
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
-      setAuthUser(u || null);
-      setAuthReady(true);
+    if (!configured) {
+      setReady(true);
+      return;
+    }
+
+    return onAuthStateChanged(auth, u => {
+      setUser(u);
+      setReady(true);
     });
-    return () => unsub();
   }, []);
 
   useEffect(() => {
-    if (!authReady || !authUser) return;
-    setErrorMsg("");
+    if (!admin) return;
 
-    const onErr = (name) => (err) => {
-      const code = err?.code || "";
-      if (name === "Salaries" && code === "permission-denied") {
-        setErrorMsg(
-          "Firestore Rules-এ salaries কালেকশনের অনুমতি নেই। Rules-এ match /salaries/{docId} যুক্ত করে Publish করুন।"
-        );
-        return;
-      }
-      setErrorMsg(`${name} Read Error: ${err?.message || "Permission denied"}`);
-    };
-
-    const sortByDate = (list) =>
-      [...list].sort(
-        (a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
-      );
-
-    const u1 = onSnapshot(
-      collection(db, "products"),
-      (s) =>
-        setProducts(
-          sortByDate(s.docs.map((d) => ({ id: d.id, variants: [], ...d.data() })))
-        ),
-      onErr("Products")
-    );
-    const u2 = onSnapshot(
-      collection(db, "sales"),
-      (s) =>
-        setSales(sortByDate(s.docs.map((d) => ({ id: d.id, ...d.data() })))),
-      onErr("Sales")
-    );
-    const u3 = onSnapshot(
-      collection(db, "customers"),
-      (s) => setCustomers(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
-      onErr("Customers")
-    );
-    const u4 = onSnapshot(
-      collection(db, "expenses"),
-      (s) =>
-        setExpenses(
-          sortByDate(s.docs.map((d) => ({ id: d.id, ...d.data() })))
-        ),
-      onErr("Expenses")
-    );
-    const u5 = onSnapshot(
-      collection(db, "salaries"),
-      (s) =>
-        setSalaries(
-          sortByDate(s.docs.map((d) => ({ id: d.id, ...d.data() })))
-        ),
-      onErr("Salaries")
-    );
-
-    return () => {
-      u1();
-      u2();
-      u3();
-      u4();
-      u5();
-    };
-  }, [authReady, authUser]);
-
-  const handleLogin = async (e) => {
-    e.preventDefault();
-    setAuthError("");
-    setLoggingIn(true);
-    try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
-      setPassword("");
-    } catch (err) {
-      setAuthError(err?.message || "লগইন ব্যর্থ হয়েছে");
-    } finally {
-      setLoggingIn(false);
-    }
-  };
-
-  const handleImageFile = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        const scale = Math.min(1, 320 / img.width);
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-        setForm((f) => ({
-          ...f,
-          imageUrl: canvas.toDataURL("image/jpeg", 0.68),
-        }));
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const addVariantToDraft = () => {
-    if (!vSize.trim() || !vColor.trim()) return;
-    setForm((f) => ({
-      ...f,
-      variants: [
-        ...f.variants,
-        {
-          size: vSize.trim(),
-          color: vColor.trim(),
-          qty: Math.max(0, Number(vQty) || 0),
+    const subscriptions = collections.map(name =>
+      onSnapshot(
+        collection(db, name),
+        snap => {
+          setData(old => ({
+            ...old,
+            [name]: snap.docs
+              .map(d => ({ ...d.data(), id: d.id }))
+              .sort((a, b) =>
+                (b.createdIso || "").localeCompare(
+                  a.createdIso || ""
+                )
+              )
+          }));
         },
-      ],
-    }));
-  };
+        err => setMessage(err.message)
+      )
+    );
 
-  const createProduct = async (e) => {
-    e.preventDefault();
-    setErrorMsg("");
-    if (!form.name.trim() || !form.sellPrice) {
-      return setErrorMsg("জুতার নাম এবং সেল প্রাইস দিন।");
-    }
-    setSaving(true);
+    subscriptions.push(
+      onSnapshot(
+        doc(db, "settings", "receiptConfig"),
+        snap => {
+          if (snap.exists()) {
+            setSettings({
+              ...defaultSettings,
+              ...snap.data()
+            });
+          }
+        },
+        err => setMessage(err.message)
+      )
+    );
+
+    return () => subscriptions.forEach(unsub => unsub());
+  }, [admin]);
+
+  const run = async fn => {
+    if (lock.current) return;
+
+    lock.current = true;
+    setBusy(true);
+    setMessage("");
+
     try {
-      await addDoc(collection(db, "products"), {
-        brand: form.brand.trim() || STORE_CONFIG.brandHeader,
-        name: form.name.trim(),
-        category: form.category,
-        sku: form.sku.trim() || `SKU-${Date.now().toString().slice(-5)}`,
-        barcode: form.barcode.trim(),
-        costPrice: Number(form.costPrice) || 0,
-        sellPrice: Number(form.sellPrice) || 0,
-        imageUrl: form.imageUrl || "",
-        variants: form.variants.length
-          ? form.variants
-          : [{ size: "41", color: "Black", qty: 1 }],
-        createdAt: serverTimestamp(),
-      });
-      setForm(EMPTY_PRODUCT);
-      notify("নতুন মডেল স্টকে সেভ হয়েছে");
+      await fn();
     } catch (err) {
-      setErrorMsg(`Save Failed: ${err?.message || "Permission denied"}`);
+      setMessage(err.message || String(err));
     } finally {
-      setSaving(false);
+      lock.current = false;
+      setBusy(false);
     }
   };
 
-  const adjustVariantQty = async (product, vIndex, delta) => {
-    try {
-      const nextVariants = (product.variants || []).map((v, i) =>
-        i === vIndex
-          ? { ...v, qty: Math.max(0, (Number(v.qty) || 0) + delta) }
-          : v
-      );
-      await updateDoc(doc(db, "products", product.id), {
-        variants: nextVariants,
-      });
-    } catch (err) {
-      setErrorMsg(`Stock Update Failed: ${err?.message}`);
-    }
-  };
+  const list = name => data[name] || [];
 
-  const deleteProduct = async (id) => {
-    if (!isAdmin) return setErrorMsg("শুধু Admin প্রোডাক্ট ডিলিট করতে পারবে।");
-    try {
-      await deleteDoc(doc(db, "products", id));
-      notify("মডেল মুছে ফেলা হয়েছে");
-    } catch (err) {
-      setErrorMsg(`Delete Failed: ${err?.message}`);
-    }
-  };
+  const sum = (arr, key) =>
+    arr.reduce((a, x) => a + Number(x[key] || 0), 0);
 
-  const addToCart = (product, variant, vIndex) => {
-    if ((Number(variant.qty) || 0) <= 0)
-      return notify("এই সাইজ-কালারের স্টক শেষ");
-    const key = `${product.id}__${vIndex}`;
-    setCart((prev) => {
-      const idx = prev.findIndex((c) => c.key === key);
-      if (idx > -1) {
-        const cur = prev[idx];
-        if (cur.qty + 1 > variant.qty) return prev;
-        const copy = [...prev];
-        copy[idx] = { ...cur, qty: cur.qty + 1 };
-        return copy;
+  const subtotal = cart.reduce(
+    (s, c) => s + c.price * c.qty, 0
+  );
+
+  const disc = Math.min(
+    subtotal,
+    Math.max(0, Number(discount) || 0)
+  );
+
+  const total = subtotal - disc;
+  const payment = paid === "" ? total : Number(paid);
+  const due = Math.max(0, total - payment);
+
+  const addCart = (p, v) => {
+    const key = p.id + "_" + v.id;
+
+    setCart(old => {
+      const hit = old.find(x => x.key === key);
+
+      if (hit) {
+        if (hit.qty >= v.qty) return old;
+
+        return old.map(x =>
+          x.key === key
+            ? { ...x, qty: x.qty + 1 }
+            : x
+        );
       }
+
+      if (v.qty <= 0) return old;
+
       return [
-        ...prev,
+        ...old,
         {
           key,
-          productId: product.id,
-          vIndex,
-          brand: product.brand,
-          name: product.name,
-          sku: product.sku || "",
-          barcode: product.barcode || "",
-          size: variant.size,
-          color: variant.color,
-          maxQty: Number(variant.qty) || 0,
-          costPrice: Number(product.costPrice) || 0,
-          sellPrice: Number(product.sellPrice) || 0,
+          productId: p.id,
+          variantId: v.id,
+          name: p.name,
+          sku: p.sku || "",
+          size: v.size,
+          color: v.color,
+          price: Number(p.price),
+          cost: Number(p.cost),
           qty: 1,
-        },
+          max: v.qty
+        }
       ];
     });
   };
 
-  const handlePhoneLookup = (phoneVal) => {
-    setCustomerPhone(phoneVal);
-    const found = customers.find(
-      (c) =>
-        (c.phone || "").replace(/\s+/g, "") === phoneVal.replace(/\s+/g, "")
+  const changeQty = (key, delta) => {
+    setCart(old =>
+      old
+        .map(x =>
+          x.key === key
+            ? {
+                ...x,
+                qty: Math.min(x.max, x.qty + delta)
+              }
+            : x
+        )
+        .filter(x => x.qty > 0)
     );
-    if (found) {
-      setCustomerName(found.name || "");
-      setCustomerTag(found.tag || "Permanent");
-    }
   };
 
-  const subtotal = useMemo(
-    () => cart.reduce((s, c) => s + c.sellPrice * c.qty, 0),
-    [cart]
-  );
-  const discount = Math.min(subtotal, Math.max(0, Number(discountInput) || 0));
-  const grandTotal = Math.max(0, subtotal - discount);
-  const paidAmount =
-    paidInput === "" ? grandTotal : Math.max(0, Number(paidInput) || 0);
-  const dueAmount = Math.max(0, grandTotal - paidAmount);
+  const saveProduct = () => run(async () => {
+    if (
+      !product.name.trim() ||
+      !product.size.trim() ||
+      !product.color.trim()
+    ) {
+      throw Error("Name, size and colour required.");
+    }
 
-  const checkoutSale = async () => {
-    if (cart.length === 0) return notify("কার্টে কোনো জুতা নেই");
-    setErrorMsg("");
+    const quantity = num(product.stock);
+
+    if (!Number.isInteger(quantity)) {
+      throw Error("Stock must be a whole number.");
+    }
+
+    const cost = num(product.cost);
+    const price = num(product.price);
+    const ref = doc(collection(db, "products"));
+    const variantId = newId();
+
+    await runTransaction(db, async tx => {
+      tx.set(ref, {
+        name: product.name.trim(),
+        brand: product.brand,
+        sku: product.sku.trim() || ref.id,
+        barcode: product.barcode.trim(),
+        category: product.category,
+        cost,
+        price,
+        variants: [{
+          id: variantId,
+          size: product.size.trim(),
+          color: product.color.trim(),
+          qty: quantity
+        }],
+        ...base()
+      });
+
+      tx.set(doc(collection(db, "movements")), {
+        productId: ref.id,
+        variantId,
+        type: "Opening",
+        qty: quantity,
+        ...base()
+      });
+    });
+
+    setProduct(emptyProduct);
+    setMessage("Product saved.");
+  });
+
+  const addVariant = p => run(async () => {
+    if (!stockEdit?.size || !stockEdit?.color) {
+      throw Error("Size and colour required.");
+    }
+
+    const quantity = num(stockEdit.qty);
+
+    if (!Number.isInteger(quantity)) {
+      throw Error("Invalid stock quantity.");
+    }
+
+    const variantId = newId();
+
+    await runTransaction(db, async tx => {
+      const ref = doc(db, "products", p.id);
+      const snap = await tx.get(ref);
+
+      if (!snap.exists()) throw Error("Product missing.");
+
+      const variants = snap.data().variants || [];
+
+      if (variants.some(v =>
+        v.size === stockEdit.size.trim() &&
+        v.color.toLowerCase() ===
+          stockEdit.color.trim().toLowerCase()
+      )) {
+        throw Error("Variant already exists.");
+      }
+
+      tx.update(ref, {
+        variants: [
+          ...variants,
+          {
+            id: variantId,
+            size: stockEdit.size.trim(),
+            color: stockEdit.color.trim(),
+            qty: quantity
+          }
+        ]
+      });
+
+      tx.set(doc(collection(db, "movements")), {
+        productId: p.id,
+        variantId,
+        type: "New variant",
+        qty: quantity,
+        ...base()
+      });
+    });
+
+    setStockEdit(null);
+    setMessage("Variant added.");
+  });
+
+  const adjust = (p, v, delta) => run(async () => {
+    await runTransaction(db, async tx => {
+      const ref = doc(db, "products", p.id);
+      const snap = await tx.get(ref);
+
+      if (!snap.exists()) throw Error("Product missing.");
+
+      const variants = snap.data().variants.map(
+        x => ({ ...x })
+      );
+
+      const hit = variants.find(x => x.id === v.id);
+
+      if (!hit || hit.qty + delta < 0) {
+        throw Error("Invalid stock.");
+      }
+
+      hit.qty += delta;
+
+      tx.update(ref, { variants });
+
+      tx.set(doc(collection(db, "movements")), {
+        productId: p.id,
+        variantId: v.id,
+        type: "Adjustment",
+        qty: delta,
+        ...base()
+      });
+    });
+
+    setMessage("Stock updated.");
+  });
+
+  const checkout = () => run(async () => {
+    if (!cart.length) throw Error("Cart is empty.");
 
     if (
-      STORE_CONFIG.requirePhoneForDue &&
-      dueAmount > 0 &&
-      !customerPhone.trim()
+      !Number.isFinite(payment) ||
+      payment < 0 ||
+      payment > total ||
+      Number(discount) < 0 ||
+      !Number.isFinite(Number(discount)) ||
+      Number(discount) > subtotal
     ) {
-      return setErrorMsg("বাকি রাখতে কাস্টমারের ফোন নম্বর বাধ্যতামূলক।");
+      throw Error("Invalid payment or discount.");
     }
 
-    const totalCost = cart.reduce((s, c) => s + c.costPrice * c.qty, 0);
-    if (STORE_CONFIG.warnBelowCost && grandTotal < totalCost) {
-      const ok = window.confirm(
-        "মোট বিক্রয়মূল্য কস্ট প্রাইসের চেয়ে কম। তবুও বিক্রি করবেন?"
-      );
-      if (!ok) return;
+    const ph = phone.trim().replace(/\s/g, "");
+
+    if (
+      (due > 0 || ph) &&
+      !/^01[3-9]\d{8}$/.test(ph)
+    ) {
+      throw Error("Enter a valid 11-digit mobile number.");
     }
 
-    try {
+    if (!pending.current) pending.current = newId();
+
+    const saleRef = doc(db, "sales", pending.current);
+    const receiptSettings = { ...settings };
+
+    const result = await runTransaction(db, async tx => {
+      const existing = await tx.get(saleRef);
+
+      if (existing.exists()) {
+        return { ...existing.data(), id: saleRef.id };
+      }
+
+      const counter = doc(db, "settings", "counter");
+      const counterSnap = await tx.get(counter);
+      const seq = (
+        counterSnap.exists()
+          ? Number(counterSnap.data().seq || 0)
+          : 0
+      ) + 1;
+
       const grouped = new Map();
+
       for (const c of cart) {
-        const arr = grouped.get(c.productId) || [];
-        arr.push(c);
-        grouped.set(c.productId, arr);
-      }
-
-      for (const [productId, list] of grouped.entries()) {
-        const prod = products.find((p) => p.id === productId);
-        if (!prod) continue;
-        const nextVariants = (prod.variants || []).map((v, i) => {
-          const hit = list.find((x) => x.vIndex === i);
-          return hit
-            ? { ...v, qty: Math.max(0, (Number(v.qty) || 0) - hit.qty) }
-            : v;
-        });
-        await updateDoc(doc(db, "products", productId), {
-          variants: nextVariants,
-        });
-      }
-
-      const invoiceNo = `RSS-${Date.now().toString().slice(-6)}`;
-      const salePayload = {
-        invoiceNo,
-        items: cart.map(({ key, maxQty, ...rest }) => rest),
-        subtotal,
-        discount,
-        total: grandTotal,
-        cost: totalCost,
-        paid: Math.min(grandTotal, paidAmount),
-        due: dueAmount,
-        profit: grandTotal - totalCost,
-        paymentMethod,
-        customerName: customerName.trim() || "Walk-in Customer",
-        customerPhone: customerPhone.trim() || "-",
-        customerTag,
-        cashierEmail: authUser?.email || "",
-        createdAt: serverTimestamp(),
-      };
-      await addDoc(collection(db, "sales"), salePayload);
-
-      const cleanPhone = customerPhone.trim();
-      if (cleanPhone) {
-        const existing = customers.find(
-          (c) => (c.phone || "").trim() === cleanPhone
-        );
-        if (existing) {
-          await updateDoc(doc(db, "customers", existing.id), {
-            name: customerName.trim() || existing.name,
-            tag: customerTag,
-            due: (Number(existing.due) || 0) + dueAmount,
-            totalSpent: (Number(existing.totalSpent) || 0) + grandTotal,
-          });
-        } else {
-          await addDoc(collection(db, "customers"), {
-            name: customerName.trim() || "Customer",
-            phone: cleanPhone,
-            tag: customerTag,
-            due: dueAmount,
-            totalSpent: grandTotal,
-          });
+        if (!grouped.has(c.productId)) {
+          grouped.set(c.productId, []);
         }
+        grouped.get(c.productId).push(c);
       }
 
-      setLastReceipt({
-        ...salePayload,
-        time: new Date().toLocaleDateString("en-GB"),
-      });
-      setCart([]);
-      setPaidInput("");
-      setDiscountInput("");
-      notify(`ইনভয়েস ${invoiceNo} সেভ হয়েছে ও স্টক কমেছে`);
-    } catch (err) {
-      setErrorMsg(`Checkout Failed: ${err?.message}`);
-    }
-  };
+      const updates = [];
 
-  const addExpense = async (e) => {
-    e.preventDefault();
-    if (!canAddExpense) return setErrorMsg("খরচ যোগ করার অনুমতি নেই।");
-    if (!expTitle.trim() || !expAmount) return;
-    try {
-      await addDoc(collection(db, "expenses"), {
-        title: expTitle.trim(),
-        amount: Number(expAmount) || 0,
-        addedBy: authUser?.email || "",
-        createdAt: serverTimestamp(),
-      });
-      setExpTitle("");
-      setExpAmount("");
-      notify("আজকের খরচ যুক্ত হয়েছে");
-    } catch (err) {
-      setErrorMsg(`Expense Failed: ${err?.message}`);
-    }
-  };
+      for (const [pid, items] of grouped) {
+        const ref = doc(db, "products", pid);
+        const snap = await tx.get(ref);
 
-  const addSalary = async (e) => {
-    e.preventDefault();
-    setErrorMsg("");
-    if (!staffName.trim() || !salaryAmount) return;
-    setSavingSalary(true);
-    try {
-      await addDoc(collection(db, "salaries"), {
-        staffName: staffName.trim(),
-        staffRole: staffRole.trim() || "Staff",
-        payCycle,
-        weekKey: weekKey || getCurrentWeekKey(),
-        month: salaryMonth || getCurrentMonthKey(),
-        amount: Math.max(0, Number(salaryAmount) || 0),
-        note: salaryNote.trim(),
-        signature: salarySignature || "",
-        addedBy: authUser?.email || "",
-        createdAt: serverTimestamp(),
-      });
-      setStaffName("");
-      setSalaryAmount("");
-      setSalaryNote("");
-      setSalarySignature("");
-      notify(`${payCycle} স্যালারি সেভ হয়েছে`);
-    } catch (err) {
-      setErrorMsg(`Salary Failed: ${err?.message}`);
-    } finally {
-      setSavingSalary(false);
-    }
-  };
+        if (!snap.exists()) {
+          throw Error("Product missing.");
+        }
 
-  const saveEntrySignature = async (id) => {
-    try {
-      await updateDoc(doc(db, "salaries", id), {
-        signature: editSigData || "",
-        signedAt: serverTimestamp(),
-      });
-      notify("স্বাক্ষর সেভ হয়েছে");
-    } catch (err) {
-      setErrorMsg(`Signature Update Failed: ${err?.message}`);
-    }
-  };
+        const p = snap.data();
+        const variants = p.variants.map(v => ({ ...v }));
 
-  const deleteSalary = async (id) => {
-    try {
-      await deleteDoc(doc(db, "salaries", id));
-      if (selectedSalaryId === id) setSelectedSalaryId("");
-      notify("স্যালারি এন্ট্রি মুছে ফেলা হয়েছে");
-    } catch (err) {
-      setErrorMsg(`Delete Salary Failed: ${err?.message}`);
-    }
-  };
+        for (const c of items) {
+          const v = variants.find(
+            v => v.id === c.variantId
+          );
 
-  const collectDue = async (cust, amount) => {
-    try {
-      const pay = Math.min(
-        Number(cust.due) || 0,
-        Math.max(0, Number(amount) || 0)
-      );
-      if (pay <= 0) return;
-      await updateDoc(doc(db, "customers", cust.id), {
-        due: (Number(cust.due) || 0) - pay,
-      });
-      notify(`${cust.name}-এর ${fmtBDT(pay)} বাকি জমা হয়েছে`);
-    } catch (err) {
-      setErrorMsg(`Due Update Failed: ${err?.message}`);
-    }
-  };
+          if (
+            !v ||
+            v.qty < c.qty ||
+            !Number.isInteger(c.qty) ||
+            c.qty <= 0
+          ) {
+            throw Error("Insufficient stock: " + c.name);
+          }
 
-  const filteredProducts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return products.filter((p) => {
-      const catOk = catFilter === "All" || p.category === catFilter;
-      if (!catOk) return false;
-      if (!q) return true;
-      const baseMatch = [p.brand, p.name, p.sku, p.barcode].some((x) =>
-        (x || "").toLowerCase().includes(q)
-      );
-      const varMatch = (p.variants || []).some((v) =>
-        [v.size, v.color].some((x) => (x || "").toLowerCase().includes(q))
-      );
-      return baseMatch || varMatch;
+          if (
+            p.price !== c.price ||
+            p.cost !== c.cost
+          ) {
+            throw Error("Price changed. Refresh cart.");
+          }
+
+          v.qty -= c.qty;
+        }
+
+        updates.push([ref, variants]);
+      }
+
+      const customerRef = ph
+        ? doc(db, "customers", ph)
+        : null;
+
+      const customerSnap = customerRef
+        ? await tx.get(customerRef)
+        : null;
+
+      const rec = {
+        receiptNo: "RS-" + String(seq).padStart(6, "0"),
+        items: cart.map(({ key, max, ...x }) => x),
+        subtotal,
+        discount: disc,
+        total,
+        paid: payment,
+        due,
+        cost: cart.reduce(
+          (s, c) => s + c.cost * c.qty, 0
+        ),
+        customer: customer.trim() || "Walk-in Customer",
+        phone: ph,
+        method,
+        settings: receiptSettings,
+        dateLabel: stamp(),
+        ...base()
+      };
+
+      for (const [ref, variants] of updates) {
+        tx.update(ref, { variants });
+      }
+
+      tx.set(counter, { seq }, { merge: true });
+      tx.set(saleRef, rec);
+
+      if (customerRef) {
+        const prev = customerSnap.exists()
+          ? customerSnap.data()
+          : {};
+
+        tx.set(customerRef, {
+          name: customer.trim() || prev.name || "Customer",
+          phone: ph,
+          due: Number(prev.due || 0) + due,
+          totalSpent: Number(prev.totalSpent || 0) + total
+        }, { merge: true });
+      }
+
+      for (const c of cart) {
+        tx.set(doc(collection(db, "movements")), {
+          productId: c.productId,
+          variantId: c.variantId,
+          qty: -c.qty,
+          type: "Sale",
+          saleId: saleRef.id,
+          ...base()
+        });
+      }
+
+      return { ...rec, id: saleRef.id };
     });
-  }, [products, search, catFilter]);
 
-  const stats = useMemo(() => {
-    const now = new Date();
-    const todayStr = now.toDateString();
-    const curMonth = now.getMonth();
-    const curYear = now.getFullYear();
-    const curMonthKey = `${curYear}-${String(curMonth + 1).padStart(2, "0")}`;
-    const curWeekKey = getCurrentWeekKey();
+    pending.current = null;
+    setCart([]);
+    setPhone("");
+    setCustomer("");
+    setPaid("");
+    setDiscount("");
+    setReceipt(result);
+    setMessage("Sale saved.");
+  });
 
-    const getDate = (ts) => (ts?.toDate ? ts.toDate() : now);
-    const isToday = (ts) => getDate(ts).toDateString() === todayStr;
-    const isThisMonth = (ts) => {
-      const d = getDate(ts);
-      return d.getMonth() === curMonth && d.getFullYear() === curYear;
-    };
+  const simpleSave = (name, values) => run(async () => {
+    await setDoc(doc(collection(db, name)), {
+      ...values,
+      ...base()
+    });
 
-    const calcSaleCost = (s) => {
-      if (typeof s.cost === "number") return s.cost;
-      return (s.items || []).reduce(
-        (sum, it) => sum + (Number(it.costPrice) || 0) * (Number(it.qty) || 0),
-        0
+    setForm({});
+    setMessage("Saved.");
+  });
+
+  const collect = c => run(async () => {
+    const amount = num(form.amount);
+
+    if (amount <= 0) throw Error("Enter amount.");
+
+    await runTransaction(db, async tx => {
+      const ref = doc(db, "customers", c.id);
+      const snap = await tx.get(ref);
+
+      if (
+        !snap.exists() ||
+        amount > Number(snap.data().due || 0)
+      ) {
+        throw Error("Amount exceeds due.");
+      }
+
+      tx.update(ref, {
+        due: Number(snap.data().due) - amount
+      });
+
+      tx.set(doc(collection(db, "payments")), {
+        customerId: c.id,
+        phone: c.phone,
+        amount,
+        method: form.method || "Cash",
+        type: "Due collection",
+        ...base()
+      });
+    });
+
+    setForm({});
+    setMessage("Payment recorded.");
+  });
+
+  const saveSalary = () => run(async () => {
+    if (!form.staffId) throw Error("Select staff.");
+
+    const amount = num(form.amount);
+
+    if (amount <= 0) throw Error("Enter amount.");
+
+    await setDoc(doc(collection(db, "salaries")), {
+      staffId: form.staffId,
+      amount,
+      note: form.note || "",
+      ...base()
+    });
+
+    setForm({});
+    setMessage("Salary recorded.");
+  });
+
+  const saveSettings = () => run(async () => {
+    await setDoc(
+      doc(db, "settings", "receiptConfig"),
+      settings
+    );
+
+    setMessage("Settings saved.");
+  });
+
+  const exportData = () => {
+    const blob = new Blob(
+      [JSON.stringify({
+        exportedAt: new Date().toISOString(),
+        data,
+        receiptConfig: settings
+      }, null, 2)],
+      { type: "application/json" }
+    );
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+
+    a.href = url;
+    a.download = "rakib-shoe-" + date() + ".json";
+    a.click();
+
+    URL.revokeObjectURL(url);
+  };
+
+  const login = e => {
+    e.preventDefault();
+
+    run(async () => {
+      await signInWithEmailAndPassword(
+        auth, email.trim(), password
       );
-    };
+      setPassword("");
+    });
+  };
 
-    const dailySalesList = sales.filter((s) => isToday(s.createdAt));
-    const monthlySalesList = sales.filter((s) => isThisMonth(s.createdAt));
-    const dailyExpensesList = expenses.filter((e) => isToday(e.createdAt));
-    const monthlyExpensesList = expenses.filter((e) =>
-      isThisMonth(e.createdAt)
+  if (!configured) {
+    return (
+      <main className="login">
+        <h2>Rakib Shoe POS setup</h2>
+        <p>Configure Firebase environment variables first.</p>
+      </main>
     );
+  }
 
-    const weeklySalariesList = salaries.filter(
-      (s) => (s.weekKey || curWeekKey) === curWeekKey
+  if (!ready) return <main>Loading...</main>;
+
+  if (!admin) {
+    return (
+      <main className="login">
+        <h1>Rakib Shoe POS</h1>
+        <p>Admin access only</p>
+
+        {user ? (
+          <>
+            <p>Account not authorized or email not verified.</p>
+            <button onClick={() => signOut(auth)}>
+              Sign out
+            </button>
+          </>
+        ) : (
+          <form onSubmit={login}>
+            <label>
+              Email
+              <input
+                type="email"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                required
+              />
+            </label>
+
+            <label>
+              Password
+              <input
+                type="password"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                required
+              />
+            </label>
+
+            <button disabled={busy}>Admin login</button>
+          </form>
+        )}
+
+        {message && <p role="alert">{message}</p>}
+      </main>
     );
-    const weeklySalaryTotal = weeklySalariesList.reduce(
-      (a, b) => a + (Number(b.amount) || 0),
-      0
-    );
+  }
 
-    const monthlySalariesList = salaries.filter(
-      (s) => (s.month || curMonthKey) === curMonthKey
-    );
-    const monthlySalaryTotal = monthlySalariesList.reduce(
-      (a, b) => a + (Number(b.amount) || 0),
-      0
-    );
+  const tabs = [
+    "Dashboard", "POS", "Stock", "Customers",
+    "Suppliers", "Expenses", "Staff & Salary",
+    "Sales History", "Reports", "Settings"
+  ];
 
-    const dailySell = dailySalesList.reduce(
-      (a, b) => a + (Number(b.total) || 0),
-      0
-    );
-    const monthlySell = monthlySalesList.reduce(
-      (a, b) => a + (Number(b.total) || 0),
-      0
-    );
+  const daily = list("sales").filter(s => s.day === date());
 
-    const dailyCost = dailySalesList.reduce((a, b) => a + calcSaleCost(b), 0);
-    const monthlyCost = monthlySalesList.reduce((a, b) => a + calcSaleCost(b), 0);
-
-    const dailyProfit = dailySalesList.reduce((a, b) => {
-      const p =
-        typeof b.profit === "number"
-          ? b.profit
-          : (Number(b.total) || 0) - calcSaleCost(b);
-      return a + p;
-    }, 0);
-
-    const monthlyProfit = monthlySalesList.reduce((a, b) => {
-      const p =
-        typeof b.profit === "number"
-          ? b.profit
-          : (Number(b.total) || 0) - calcSaleCost(b);
-      return a + p;
-    }, 0);
-
-    const expenseTotal = dailyExpensesList.reduce(
-      (a, b) => a + (Number(b.amount) || 0),
-      0
-    );
-    const monthlyExpenseTotal = monthlyExpensesList.reduce(
-      (a, b) => a + (Number(b.amount) || 0),
-      0
-    );
-
-    const stockPairs = products.reduce(
-      (a, p) =>
-        a +
-        (p.variants || []).reduce((x, v) => x + (Number(v.qty) || 0), 0),
-      0
-    );
-    const totalDue = customers.reduce((a, c) => a + (Number(c.due) || 0), 0);
-
-    return {
-      dailySell,
-      monthlySell,
-      dailyCost,
-      monthlyCost,
-      dailyProfit,
-      monthlyProfit,
-      expenseTotal,
-      monthlyExpenseTotal,
-      weeklySalaryTotal,
-      monthlySalaryTotal,
-      netProfit: dailyProfit - expenseTotal,
-      monthlyNetProfit: monthlyProfit - monthlyExpenseTotal - monthlySalaryTotal,
-      stockPairs,
-      totalDue,
-      dailyExpensesList,
-    };
-  }, [sales, expenses, salaries, products, customers]);
-
-  const selectedSalary = useMemo(
-    () => salaries.find((s) => s.id === selectedSalaryId) || null,
-    [salaries, selectedSalaryId]
+  const stock = list("products").reduce(
+    (a, p) =>
+      a + (p.variants || []).reduce(
+        (s, v) => s + Number(v.qty || 0), 0
+      ),
+    0
   );
 
-  if (!authReady) {
-    return (
-      <div style={{ maxWidth: 380, margin: "80px auto", textAlign: "center" }}>
-        লোড হচ্ছে...
-      </div>
-    );
-  }
+  const report = list("sales").filter(
+    s => s.day === reportDay
+  );
 
-  if (!authUser) {
-    return (
-      <div
-        style={{
-          maxWidth: 380,
-          margin: "60px auto",
-          padding: 20,
-          background: "#fff",
-          border: "1px solid #e2e8f0",
-          borderRadius: 16,
-          fontFamily: "system-ui, sans-serif",
-        }}
-      >
-        <h2 style={{ margin: "0 0 4px" }}>{STORE_CONFIG.shopName} Login</h2>
-        <div style={{ fontSize: 12, color: "#64748b", marginBottom: 14 }}>
-          {STORE_CONFIG.area} • Admin Login
-        </div>
-        <form onSubmit={handleLogin} style={{ display: "grid", gap: 10 }}>
-          <input
-            type="email"
-            required
-            placeholder="Email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            style={{ padding: 10, borderRadius: 10, border: "1px solid #cbd5e1" }}
-          />
-          <input
-            type="password"
-            required
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={{ padding: 10, borderRadius: 10, border: "1px solid #cbd5e1" }}
-          />
-          {authError && (
-            <div style={{ color: "#b91c1c", fontSize: 13 }}>{authError}</div>
-          )}
-          <button
-            type="submit"
-            disabled={loggingIn}
-            style={{
-              padding: 11,
-              borderRadius: 10,
-              border: 0,
-              background: "#0f172a",
-              color: "#fff",
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-          >
-            {loggingIn ? "লগইন হচ্ছে..." : "লগইন করুন"}
-          </button>
-        </form>
-      </div>
-    );
-  }
+  const exps = list("expenses").filter(
+    s => s.day === reportDay
+  );
+
+  const sals = list("salaries").filter(
+    s => s.day === reportDay
+  );
 
   return (
-    <div className="app-root">
-      <style>{`
-        *, *::before, *::after { box-sizing: border-box; }
-        body { margin: 0; background: #f8fafc; color: #0f172a; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-        .app-root { max-width: 1140px; margin: 0 auto; padding: 16px; }
-        .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 16px; }
-        .kpi-click { cursor: pointer; text-align: left; width: 100%; transition: border-color .15s, transform .1s; }
-        .kpi-click:hover { border-color: #0f172a; }
-        .breakdown-box { margin-top: 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 14px; padding: 14px; }
-        .err-box { background: #fef2f2; border: 1px solid #ef4444; color: #991b1b; border-radius: 12px; padding: 12px; margin-top: 12px; font-size: 13px; font-weight: 700; }
-        .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-        .nav { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
-        .nav button { border: 1px solid #cbd5e1; background: #fff; color: #334155; padding: 9px 14px; border-radius: 10px; font-weight: 700; font-size: 13px; cursor: pointer; }
-        .nav button.active { background: #0f172a; color: #fff; border-color: #0f172a; }
-        .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 14px; }
-        .layout-pos { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; margin-top: 14px; }
-        @media (max-width: 860px) { .layout-pos { grid-template-columns: 1fr; } }
-        .grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
-        input, select { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 14px; background: #fff; color: #0f172a; }
-        .btn { border: 0; border-radius: 10px; padding: 9px 13px; font-size: 13px; font-weight: 700; cursor: pointer; }
-        .btn-dark { background: #0f172a; color: #fff; }
-        .btn-green { background: #059669; color: #fff; }
-        .btn-soft { background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; }
-        .btn-red { background: #fee2e2; color: #b91c1c; }
-        .prod-card { border: 1px solid #e2e8f0; border-radius: 14px; padding: 12px; background: #fff; display: flex; flex-direction: column; gap: 10px; }
-        .var-list { display: flex; flex-wrap: wrap; gap: 6px; }
-        .var-pill { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 9px; padding: 5px 9px; font-size: 12px; font-weight: 600; cursor: pointer; }
-        .sig-slip { background: #fff; border: 1px solid #cbd5e1; border-radius: 14px; padding: 16px; max-width: 520px; }
-        @media print {
-          .sig-print-only * { visibility: hidden; }
-          .sig-slip, .sig-slip * { visibility: visible; }
-          .sig-slip { position: fixed; left: 0; top: 0; width: 100%; max-width: 100%; border: 0; }
-          .no-sig-print { display: none !important; }
-        }
-      `}</style>
-
-      <div className="panel topbar no-print">
+    <>
+      <header>
         <div>
-          <h1 style={{ margin: 0, fontSize: 22 }}>
-            {STORE_CONFIG.shopName} — POS
-          </h1>
-          <div style={{ fontSize: 12, color: "#64748b" }}>
-            {authUser.email} • <b>{isAdmin ? "ADMIN" : "STAFF"}</b>
-          </div>
+          <strong>RAKIB SHOE</strong>
+          <small>Business management · Admin</small>
         </div>
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            alignItems: "center",
-            flexWrap: "wrap",
+
+        <button
+          className="secondary"
+          onClick={() => {
+            setData({});
+            setSettings(defaultSettings);
+            setCart([]);
+            setReceipt(null);
+            setMessage("");
+            signOut(auth);
           }}
         >
-          {toast && (
-            <span
-              style={{
-                background: "#0f172a",
-                color: "#fff",
-                padding: "6px 12px",
-                borderRadius: 999,
-                fontSize: 12,
-              }}
-            >
-              {toast}
-            </span>
-          )}
-          <select
-            value={paperSize}
-            onChange={(e) => setPaperSize(e.target.value)}
-            style={{ width: "auto" }}
+          Logout
+        </button>
+      </header>
+
+      <nav>
+        {tabs.map(t => (
+          <button
+            key={t}
+            className={tab === t ? "active" : "secondary"}
+            onClick={() => {
+              setTab(t);
+              setForm({});
+              setMessage("");
+              setStockEdit(null);
+            }}
           >
-            <option value="58mm">58mm</option>
-            <option value="80mm">80mm</option>
-          </select>
-          <button className="btn btn-soft" onClick={() => signOut(auth)}>
-            Logout
+            {t}
           </button>
-        </div>
-      </div>
+        ))}
+      </nav>
 
-      {errorMsg && <div className="err-box no-print">{errorMsg}</div>}
+      <main>
+        {message && <p className="notice">{message}</p>}
+        <h1>{tab}</h1>
 
-      <div className="nav no-print">
-        <button
-          className={tab === "pos" ? "active" : ""}
-          onClick={() => setTab("pos")}
-        >
-          POS Billing
-        </button>
-        <button
-          className={tab === "inventory" ? "active" : ""}
-          onClick={() => setTab("inventory")}
-        >
-          Stock ({products.length})
-        </button>
-        <button
-          className={tab === "customers" ? "active" : ""}
-          onClick={() => setTab("customers")}
-        >
-          Customers ({customers.length})
-        </button>
-        <button
-          className={tab === "salary" ? "active" : ""}
-          onClick={() => setTab("salary")}
-        >
-          Staff Salary ({salaries.length})
-        </button>
-        <button
-          className={tab === "signature" ? "active" : ""}
-          onClick={() => setTab("signature")}
-        >
-          Signature
-        </button>
-        <button
-          className={tab === "reports" ? "active" : ""}
-          onClick={() => setTab("reports")}
-        >
-          Daily Expense & Profit
-        </button>
-      </div>
-
-      <div className="kpis no-print">
-        <button
-          type="button"
-          className="panel kpi-click"
-          onClick={() => setShowTodayBreakdown((v) => !v)}
-        >
-          <div style={{ fontSize: 12, color: "#64748b" }}>
-            আজকের বিক্রি (ক্লিক করুন)
-          </div>
-          <div style={{ fontSize: 20, fontWeight: 800 }}>
-            {fmtBDT(stats.dailySell)}
-          </div>
-        </button>
-        <div className="panel">
-          <div style={{ fontSize: 12, color: "#64748b" }}>মাসিক বিক্রি</div>
-          <div style={{ fontSize: 20, fontWeight: 800 }}>
-            {fmtBDT(stats.monthlySell)}
-          </div>
-        </div>
-        <div className="panel">
-          <div style={{ fontSize: 12, color: "#64748b" }}>সাপ্তাহিক স্যালারি</div>
-          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a" }}>
-            {fmtBDT(stats.weeklySalaryTotal)}
-          </div>
-        </div>
-        <div className="panel">
-          <div style={{ fontSize: 12, color: "#64748b" }}>মাসিক স্যালারি</div>
-          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a" }}>
-            {fmtBDT(stats.monthlySalaryTotal)}
-          </div>
-        </div>
-        <div className="panel">
-          <div style={{ fontSize: 12, color: "#64748b" }}>মোট স্টক</div>
-          <div style={{ fontSize: 20, fontWeight: 800 }}>
-            {stats.stockPairs} জোড়া
-          </div>
-        </div>
-        <div className="panel">
-          <div style={{ fontSize: 12, color: "#64748b" }}>মোট বাকি</div>
-          <div style={{ fontSize: 20, fontWeight: 800, color: "#b91c1c" }}>
-            {fmtBDT(stats.totalDue)}
-          </div>
-        </div>
-      </div>
-
-      {showTodayBreakdown && (
-        <div className="breakdown-box no-print">
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              marginBottom: 8,
-            }}
-          >
-            <strong>আজকের হিসাব (Cost, Profit & Expense)</strong>
-            <button
-              type="button"
-              className="btn btn-soft"
-              onClick={() => setShowTodayBreakdown(false)}
-            >
-              বন্ধ করুন
-            </button>
-          </div>
-          <div className="kpis" style={{ marginTop: 0 }}>
-            <div className="panel">
-              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের বিক্রি</div>
-              <div style={{ fontSize: 18, fontWeight: 800 }}>
-                {fmtBDT(stats.dailySell)}
-              </div>
-            </div>
-            <div className="panel">
-              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের কস্ট</div>
-              <div style={{ fontSize: 18, fontWeight: 800 }}>
-                {fmtBDT(stats.dailyCost)}
-              </div>
-            </div>
-            <div className="panel">
-              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের প্রফিট</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: "#059669" }}>
-                {fmtBDT(stats.dailyProfit)}
-              </div>
-            </div>
-            <div className="panel">
-              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের খরচ</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: "#b91c1c" }}>
-                {fmtBDT(stats.expenseTotal)}
-              </div>
-            </div>
-            <div className="panel">
-              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের নেট</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a" }}>
-                {fmtBDT(stats.netProfit)}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {tab === "pos" && (
-        <div className="layout-pos">
-          <div
-            className="panel no-print"
-            style={{ display: "flex", flexDirection: "column", gap: 10 }}
-          >
-            <div className="grid-form">
-              <input
-                placeholder="বারকোড / নাম / সাইজ / কালার খুঁজুন..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <select
-                value={catFilter}
-                onChange={(e) => setCatFilter(e.target.value)}
-              >
-                <option value="All">সব ক্যাটাগরি</option>
-                <option>Men</option>
-                <option>Women</option>
-                <option>Kids</option>
-                <option>Bags</option>
-              </select>
-            </div>
-            {filteredProducts.length === 0 && (
-              <div style={{ color: "#64748b", padding: 16 }}>
-                কোনো প্রোডাক্ট নেই। Stock ট্যাব থেকে অ্যাড করুন।
-              </div>
-            )}
-            {filteredProducts.map((p) => (
-              <div key={p.id} className="prod-card">
-                <strong>
-                  {p.brand} {p.name} — {fmtBDT(p.sellPrice)}
-                </strong>
-                <div className="var-list">
-                  {(p.variants || []).map((v, idx) => (
-                    <button
-                      key={idx}
-                      className="var-pill"
-                      disabled={(Number(v.qty) || 0) <= 0}
-                      onClick={() => addToCart(p, v, idx)}
-                    >
-                      {v.color} Sz {v.size} ({v.qty} জোড়া)
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div
-            className="panel no-print"
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-              alignSelf: "start",
-            }}
-          >
-            <strong>কার্ট ({cart.reduce((s, c) => s + c.qty, 0)})</strong>
-            {cart.map((c) => (
-              <div
-                key={c.key}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  fontSize: 13,
-                }}
-              >
-                <span>
-                  {c.name} ({c.color} Sz {c.size} × {c.qty})
-                </span>
-                <b>{fmtBDT(c.sellPrice * c.qty)}</b>
-              </div>
-            ))}
-            <div className="grid-form">
-              <input
-                placeholder="কাস্টমার ফোন"
-                value={customerPhone}
-                onChange={(e) => handlePhoneLookup(e.target.value)}
-              />
-              <input
-                placeholder="নাম"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-              />
-              <select
-                value={customerTag}
-                onChange={(e) => setCustomerTag(e.target.value)}
-              >
-                <option>Permanent</option>
-                <option>Trusted</option>
-                <option>VIP</option>
-              </select>
-              <select
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
-              >
-                <option>Cash</option>
-                <option>bKash</option>
-                <option>Nagad</option>
-                <option>Card</option>
-                <option>Due</option>
-              </select>
-              <input
-                type="number"
-                placeholder="ডিসকাউন্ট ৳"
-                value={discountInput}
-                onChange={(e) => setDiscountInput(e.target.value)}
-              />
-              <input
-                type="number"
-                placeholder="জমা টাকা"
-                value={paidInput}
-                onChange={(e) => setPaidInput(e.target.value)}
-              />
-            </div>
-            <div>
-              মোট: <b>{fmtBDT(grandTotal)}</b> • বাকি:{" "}
-              <b style={{ color: "#b91c1c" }}>{fmtBDT(dueAmount)}</b>
-            </div>
-            <button className="btn btn-green" onClick={checkoutSale}>
-              বিক্রি ও রিসিট
-            </button>
-          </div>
-        </div>
-      )}
-
-      {tab === "inventory" && (
-        <div
-          className="panel no-print"
-          style={{
-            marginTop: 14,
-            display: "flex",
-            flexDirection: "column",
-            gap: 12,
-          }}
-        >
-          <form
-            onSubmit={createProduct}
-            style={{ display: "flex", flexDirection: "column", gap: 10 }}
-          >
-            <strong>নতুন জুতা যোগ করুন</strong>
-            <div className="grid-form">
-              <input
-                placeholder="ব্র্যান্ড"
-                value={form.brand}
-                onChange={(e) => setForm({ ...form, brand: e.target.value })}
-              />
-              <input
-                required
-                placeholder="মডেলের নাম"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-              />
-              <select
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
-              >
-                <option>Men</option>
-                <option>Women</option>
-                <option>Kids</option>
-                <option>Bags</option>
-              </select>
-              <input
-                placeholder="SKU / আর্ট নম্বর"
-                value={form.sku}
-                onChange={(e) => setForm({ ...form, sku: e.target.value })}
-              />
-              <input
-                placeholder="বারকোড"
-                value={form.barcode}
-                onChange={(e) => setForm({ ...form, barcode: e.target.value })}
-              />
-              <input
-                type="number"
-                placeholder="কস্ট ৳"
-                value={form.costPrice}
-                onChange={(e) =>
-                  setForm({ ...form, costPrice: e.target.value })
-                }
-              />
-              <input
-                required
-                type="number"
-                placeholder="সেল ৳"
-                value={form.sellPrice}
-                onChange={(e) => setForm({ ...form, sellPrice: e.target.value })}
-              />
-              <input type="file" accept="image/*" onChange={handleImageFile} />
-            </div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <input
-                style={{ width: 100 }}
-                placeholder="সাইজ"
-                value={vSize}
-                onChange={(e) => setVSize(e.target.value)}
-              />
-              <input
-                style={{ width: 130 }}
-                placeholder="কালার"
-                value={vColor}
-                onChange={(e) => setVColor(e.target.value)}
-              />
-              <input
-                style={{ width: 90 }}
-                type="number"
-                placeholder="জোড়া"
-                value={vQty}
-                onChange={(e) => setVQty(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn btn-soft"
-                onClick={addVariantToDraft}
-              >
-                + ভ্যারিয়েন্ট
-              </button>
-            </div>
-            <button type="submit" className="btn btn-dark" disabled={saving}>
-              {saving ? "Saving..." : "স্টকে সেভ করুন"}
-            </button>
-          </form>
-
-          {products.map((p) => (
-            <div key={p.id} className="prod-card">
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
-                <strong>
-                  {p.brand} {p.name} ({fmtBDT(p.sellPrice)})
-                </strong>
-                {isAdmin && (
-                  <button
-                    className="btn btn-red"
-                    onClick={() => deleteProduct(p.id)}
-                  >
-                    মুছুন
-                  </button>
-                )}
-              </div>
-              <div className="var-list">
-                {(p.variants || []).map((v, idx) => (
-                  <div key={idx} className="var-pill">
-                    {v.color} Sz {v.size}: <b>{v.qty}</b>{" "}
-                    <button
-                      type="button"
-                      onClick={() => adjustVariantQty(p, idx, -1)}
-                    >
-                      -
-                    </button>{" "}
-                    <button
-                      type="button"
-                      onClick={() => adjustVariantQty(p, idx, 1)}
-                    >
-                      +
-                    </button>
-                  </div>
+        <fieldset disabled={busy}>
+          {tab === "Dashboard" && (
+            <>
+              <div className="metrics">
+                {[
+                  ["Today sales", money(sum(daily, "total"))],
+                  [
+                    "Today gross profit",
+                    money(sum(daily, "total") - sum(daily, "cost"))
+                  ],
+                  ["Stock pairs", stock],
+                  ["Customer dues", money(sum(list("customers"), "due"))],
+                  [
+                    "Today expenses",
+                    money(sum(
+                      list("expenses").filter(x => x.day === date()),
+                      "amount"
+                    ))
+                  ]
+                ].map(([label, value]) => (
+                  <article key={label}>
+                    <small>{label}</small>
+                    <h2>{value}</h2>
+                  </article>
                 ))}
               </div>
-            </div>
-          ))}
-        </div>
-      )}
 
-      {tab === "customers" && (
-        <div
-          className="panel no-print"
-          style={{
-            marginTop: 14,
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
-          }}
-        >
-          {customers.map((c) => (
-            <div
-              key={c.id}
-              className="prod-card"
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <div>
-                <strong>{c.name}</strong> ({c.phone}) • বাকি:{" "}
-                <b>{fmtBDT(c.due)}</b>
-              </div>
-              {Number(c.due) > 0 && (
-                <button
-                  className="btn btn-green"
-                  onClick={() => collectDue(c, c.due)}
-                >
-                  বাকি আদায়
-                </button>
+              <h2>Low stock</h2>
+
+              {list("products").flatMap(p =>
+                (p.variants || [])
+                  .filter(v => v.qty <= 2)
+                  .map(v => (
+                    <p key={p.id + v.id}>
+                      {p.name} · {v.size} · {v.color}
+                      {" — "}{v.qty} pairs
+                    </p>
+                  ))
               )}
-            </div>
-          ))}
-        </div>
-      )}
 
-      {tab === "salary" && (
-        <div
-          className="panel no-print"
-          style={{
-            marginTop: 14,
-            display: "flex",
-            flexDirection: "column",
-            gap: 12,
-          }}
-        >
-          <form
-            onSubmit={addSalary}
-            style={{ display: "flex", flexDirection: "column", gap: 10 }}
-          >
-            <div className="grid-form">
-              <input
-                required
-                placeholder="স্টাফের নাম"
-                value={staffName}
-                onChange={(e) => setStaffName(e.target.value)}
-              />
-              <input
-                placeholder="পদবি (যেমন: Salesman, Cashier)"
-                value={staffRole}
-                onChange={(e) => setStaffRole(e.target.value)}
-              />
-              <select
-                value={payCycle}
-                onChange={(e) => setPayCycle(e.target.value)}
-              >
-                <option value="Weekly">Weekly</option>
-                <option value="Monthly">Monthly</option>
-              </select>
-              <input
-                placeholder="সপ্তাহ (যেমন: 2026-W52)"
-                value={weekKey}
-                onChange={(e) => setWeekKey(e.target.value)}
-              />
-              <input
-                type="month"
-                value={salaryMonth}
-                onChange={(e) => setSalaryMonth(e.target.value)}
-              />
-              <input
-                required
-                type="number"
-                placeholder="বেতন ৳"
-                value={salaryAmount}
-                onChange={(e) => setSalaryAmount(e.target.value)}
-              />
-              <input
-                placeholder="নোট (ঐচ্ছিক)"
-                value={salaryNote}
-                onChange={(e) => setSalaryNote(e.target.value)}
-              />
-            </div>
+              <button onClick={() => setTab("POS")}>
+                Start billing
+              </button>
+            </>
+          )}
 
-            <SignaturePad
-              value={salarySignature}
-              onChange={setSalarySignature}
-              height={120}
-            />
+          {tab === "POS" && (
+            <div className="split">
+              <section>
+                <input
+                  placeholder="Search name, SKU or barcode"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                />
 
-            <button
-              type="submit"
-              className="btn btn-dark"
-              disabled={savingSalary}
-            >
-              {savingSalary ? "Saving..." : `${payCycle} Salary যোগ করুন`}
-            </button>
-          </form>
+                {list("products")
+                  .filter(p =>
+                    [p.name, p.sku, p.barcode].some(x =>
+                      String(x || "").toLowerCase().includes(
+                        search.toLowerCase()
+                      )
+                    )
+                  )
+                  .map(p => (
+                    <article key={p.id}>
+                      <b>{p.name} · {money(p.price)}</b>
+                      <small>{p.sku}</small>
 
-          <div style={{ fontSize: 13 }}>
-            এই সপ্তাহের স্যালারি: <b>{fmtBDT(stats.weeklySalaryTotal)}</b> • এই
-            মাসের মোট স্যালারি: <b>{fmtBDT(stats.monthlySalaryTotal)}</b>
-          </div>
+                      <div className="actions">
+                        {(p.variants || []).map(v => (
+                          <button
+                            key={v.id}
+                            disabled={!v.qty}
+                            className="secondary"
+                            onClick={() => addCart(p, v)}
+                          >
+                            {v.size} / {v.color} ({v.qty}) +
+                          </button>
+                        ))}
+                      </div>
+                    </article>
+                  ))}
+              </section>
 
-          {salaries.length === 0 && (
-            <div style={{ fontSize: 13, color: "#64748b" }}>
-              এখনো কোনো স্টাফ স্যালারি যুক্ত হয়নি।
+              <section>
+                <h2>Cart</h2>
+
+                {cart.map(c => (
+                  <div className="line" key={c.key}>
+                    <span>
+                      {c.name} · {c.size} · {c.color}
+                      <small>{money(c.price * c.qty)}</small>
+                    </span>
+
+                    <div>
+                      <button
+                        className="secondary"
+                        onClick={() => changeQty(c.key, -1)}
+                      >−</button>
+                      {" "}{c.qty}{" "}
+                      <button
+                        className="secondary"
+                        onClick={() => changeQty(c.key, 1)}
+                      >+</button>
+                    </div>
+                  </div>
+                ))}
+
+                <label>
+                  Customer phone
+                  <input
+                    value={phone}
+                    onChange={e => setPhone(e.target.value)}
+                  />
+                </label>
+
+                <label>
+                  Customer name
+                  <input
+                    value={customer}
+                    onChange={e => setCustomer(e.target.value)}
+                  />
+                </label>
+
+                <label>
+                  Payment method
+                  <select
+                    value={method}
+                    onChange={e => setMethod(e.target.value)}
+                  >
+                    {["Cash", "bKash", "Nagad", "Card", "Bank"]
+                      .map(x => <option key={x}>{x}</option>)}
+                  </select>
+                </label>
+
+                <label>
+                  Discount (BDT)
+                  <input
+                    type="number"
+                    min="0"
+                    value={discount}
+                    onChange={e => setDiscount(e.target.value)}
+                  />
+                </label>
+
+                <label>
+                  Paid (blank = full)
+                  <input
+                    type="number"
+                    min="0"
+                    value={paid}
+                    onChange={e => setPaid(e.target.value)}
+                  />
+                </label>
+
+                <p>Subtotal: {money(subtotal)}</p>
+                <h2>Total: {money(total)}</h2>
+                <p>Due: {money(due)}</p>
+
+                <button onClick={checkout}>
+                  Save sale & receipt
+                </button>
+              </section>
             </div>
           )}
 
-          {salaries.map((s) => (
-            <div
-              key={s.id}
-              className="prod-card"
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                alignItems: "center",
-                flexWrap: "wrap",
-              }}
-            >
-              <div>
-                <strong>{s.staffName}</strong> ({s.staffRole || "Staff"}) •{" "}
-                <b>{s.payCycle || "Weekly"}</b> •{" "}
-                <span>{s.weekKey || s.month}</span> • <b>{fmtBDT(s.amount)}</b>
-                {s.signature ? " • Signed ✓" : " • No Signature"}
-                {s.note ? ` — ${s.note}` : ""}
-              </div>
-              <div style={{ display: "flex", gap: 8 }}>
+          {tab === "Stock" && (
+            <>
+              <section>
+                <h2>Add product</h2>
+
+                <div className="fields">
+                  {fields(product, setProduct, [
+                    ["name", "Product name"],
+                    ["brand", "Brand"],
+                    ["sku", "Article / SKU"],
+                    ["barcode", "Barcode"],
+                    ["category", "Category"],
+                    ["cost", "Cost price", "number"],
+                    ["price", "Selling price", "number"],
+                    ["size", "Size"],
+                    ["color", "Colour"],
+                    ["stock", "Opening pairs", "number"]
+                  ])}
+                </div>
+
+                <button onClick={saveProduct}>
+                  Save product
+                </button>
+              </section>
+
+              <h2>Inventory</h2>
+
+              {list("products").map(p => (
+                <article key={p.id}>
+                  <b>{p.name} · {p.sku}</b>
+
+                  <small>
+                    Cost {money(p.cost)} · Sell {money(p.price)}
+                  </small>
+
+                  {(p.variants || []).map(v => (
+                    <div className="line" key={v.id}>
+                      {v.size} / {v.color} · {v.qty} pairs
+
+                      <div>
+                        <button
+                          className="secondary"
+                          onClick={() => adjust(p, v, -1)}
+                        >−</button>
+                        {" "}
+                        <button
+                          className="secondary"
+                          onClick={() => adjust(p, v, 1)}
+                        >+</button>
+                      </div>
+                    </div>
+                  ))}
+
+                  <button
+                    className="secondary"
+                    onClick={() => setStockEdit({
+                      pid: p.id,
+                      size: "",
+                      color: "",
+                      qty: ""
+                    })}
+                  >
+                    Add size / colour
+                  </button>
+
+                  {stockEdit?.pid === p.id && (
+                    <>
+                      <div className="fields">
+                        {fields(stockEdit, setStockEdit, [
+                          ["size", "Size"],
+                          ["color", "Colour"],
+                          ["qty", "Pairs", "number"]
+                        ])}
+                      </div>
+
+                      <button onClick={() => addVariant(p)}>
+                        Save variant
+                      </button>
+                    </>
+                  )}
+                </article>
+              ))}
+            </>
+          )}
+
+          {tab === "Customers" && (
+            <>
+              {list("customers").map(c => (
+                <article key={c.id}>
+                  <b>{c.name} · {c.phone}</b>
+                  <p>
+                    Due: {money(c.due)} ·
+                    Total purchases: {money(c.totalSpent)}
+                  </p>
+
+                  {Number(c.due) > 0 && (
+                    <>
+                      <label>
+                        Collection amount
+                        <input
+                          type="number"
+                          value={
+                            form.cid === c.id
+                              ? form.amount || ""
+                              : ""
+                          }
+                          onChange={e => setForm({
+                            ...form,
+                            cid: c.id,
+                            amount: e.target.value
+                          })}
+                        />
+                      </label>
+
+                      <label>
+                        Method
+                        <select
+                          value={form.method || "Cash"}
+                          onChange={e => setForm({
+                            ...form,
+                            method: e.target.value
+                          })}
+                        >
+                          {["Cash", "bKash", "Nagad", "Bank"]
+                            .map(x => <option key={x}>{x}</option>)}
+                        </select>
+                      </label>
+
+                      <button
+                        onClick={() =>
+                          form.cid === c.id
+                            ? collect(c)
+                            : setMessage("Enter amount for this customer.")
+                        }
+                      >
+                        Record collection
+                      </button>
+                    </>
+                  )}
+                </article>
+              ))}
+
+              <h2>Collections</h2>
+
+              {list("payments").map(x => (
+                <p key={x.id}>
+                  {x.day} · {x.phone} · {money(x.amount)}
+                </p>
+              ))}
+            </>
+          )}
+
+          {tab === "Suppliers" && (
+            <>
+              <section>
+                <div className="fields">
+                  {fields(form, setForm, [
+                    ["name", "Supplier name"],
+                    ["phone", "Phone"],
+                    ["note", "Notes"]
+                  ])}
+                </div>
+
                 <button
-                  type="button"
-                  className="btn btn-soft"
+                  onClick={() =>
+                    form.name?.trim()
+                      ? simpleSave("suppliers", form)
+                      : setMessage("Name required.")
+                  }
+                >
+                  Add supplier
+                </button>
+              </section>
+
+              {list("suppliers").map(x => (
+                <article key={x.id}>
+                  {x.name} · {x.phone} · {x.note}
+                </article>
+              ))}
+            </>
+          )}
+
+          {tab === "Expenses" && (
+            <>
+              <section>
+                <div className="fields">
+                  {fields(form, setForm, [
+                    ["title", "Expense title"],
+                    ["amount", "Amount", "number"],
+                    ["note", "Note"]
+                  ])}
+                </div>
+
+                <button
                   onClick={() => {
-                    setSelectedSalaryId(s.id);
-                    setEditSigData(s.signature || "");
-                    setTab("signature");
+                    try {
+                      if (
+                        !form.title?.trim() ||
+                        num(form.amount) <= 0
+                      ) {
+                        throw Error("Title and amount required.");
+                      }
+
+                      simpleSave("expenses", {
+                        title: form.title,
+                        amount: num(form.amount),
+                        note: form.note || ""
+                      });
+                    } catch (err) {
+                      setMessage(err.message);
+                    }
                   }}
                 >
-                  Signature
+                  Save expense
                 </button>
-                {isAdmin && (
-                  <button
-                    className="btn btn-red"
-                    onClick={() => deleteSalary(s.id)}
+              </section>
+
+              {list("expenses").map(x => (
+                <article key={x.id}>
+                  {x.day} · {x.title} · {money(x.amount)}
+                </article>
+              ))}
+            </>
+          )}
+
+          {tab === "Staff & Salary" && (
+            <>
+              <section>
+                <div className="fields">
+                  {fields(form, setForm, [
+                    ["name", "Staff name"],
+                    ["role", "Role"]
+                  ])}
+                </div>
+
+                <button
+                  onClick={() =>
+                    form.name?.trim()
+                      ? simpleSave("staff", {
+                          name: form.name,
+                          role: form.role || "Staff"
+                        })
+                      : setMessage("Name required.")
+                  }
+                >
+                  Add staff
+                </button>
+              </section>
+
+              <section>
+                <h2>Record salary payment</h2>
+
+                <label>
+                  Staff
+                  <select
+                    value={form.staffId || ""}
+                    onChange={e => setForm({
+                      ...form,
+                      staffId: e.target.value
+                    })}
                   >
-                    মুছুন
-                  </button>
-                )}
+                    <option value="">Select</option>
+
+                    {list("staff").map(s => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {fields(form, setForm, [
+                  ["amount", "Amount", "number"],
+                  ["note", "Period / note"]
+                ])}
+
+                <button onClick={saveSalary}>
+                  Save salary
+                </button>
+              </section>
+
+              {list("salaries").map(x => (
+                <article key={x.id}>
+                  {x.day} ·
+                  {" "}
+                  {list("staff").find(
+                    s => s.id === x.staffId
+                  )?.name || "Staff"}
+                  {" · "}{money(x.amount)} · {x.note}
+                </article>
+              ))}
+            </>
+          )}
+
+          {tab === "Sales History" &&
+            list("sales").map(s => (
+              <article key={s.id}>
+                <b>{s.receiptNo} · {money(s.total)}</b>
+
+                <small>
+                  {s.dateLabel} · {s.customer} · {s.phone}
+                </small>
+
+                <button
+                  className="secondary"
+                  onClick={() => setReceipt(s)}
+                >
+                  View receipt
+                </button>
+              </article>
+            ))
+          }
+
+          {tab === "Reports" && (
+            <>
+              <label>
+                Business date
+                <input
+                  type="date"
+                  value={reportDay}
+                  onChange={e => setReportDay(e.target.value)}
+                />
+              </label>
+
+              <div className="metrics">
+                {[
+                  ["Sales", sum(report, "total")],
+                  [
+                    "Gross profit",
+                    sum(report, "total") - sum(report, "cost")
+                  ],
+                  ["Expenses", sum(exps, "amount")],
+                  ["Salary paid", sum(sals, "amount")],
+                  [
+                    "Profit after recorded expenses & salary",
+                    sum(report, "total") -
+                    sum(report, "cost") -
+                    sum(exps, "amount") -
+                    sum(sals, "amount")
+                  ]
+                ].map(([label, value]) => (
+                  <article key={label}>
+                    {label}
+                    <h2>{money(value)}</h2>
+                  </article>
+                ))}
               </div>
+
+              <p>
+                Profit uses recorded product cost at sale
+                time; excludes unrecorded costs.
+              </p>
+            </>
+          )}
+
+          {tab === "Settings" && (
+            <>
+              <section>
+                <h2>Receipt settings</h2>
+
+                <div className="fields">
+                  {fields(settings, setSettings, [
+                    ["brand", "Brand"],
+                    ["shop", "Shop name"],
+                    ["address", "Address"],
+                    ["tel", "Telephone"],
+                    ["bkash", "bKash"],
+                    ["policy", "Exchange policy"],
+                    ["footer", "Footer"]
+                  ])}
+                </div>
+
+                <label>
+                  Paper width
+                  <select
+                    value={settings.width}
+                    onChange={e => setSettings({
+                      ...settings,
+                      width: e.target.value
+                    })}
+                  >
+                    {["48", "58", "80"].map(w => (
+                      <option key={w} value={w}>
+                        {w} mm
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <button onClick={saveSettings}>
+                  Save settings
+                </button>
+              </section>
+
+              <section>
+                <h2>Export data</h2>
+                <p>
+                  Download a JSON snapshot of loaded business
+                  records. This is not an automatic restore system.
+                </p>
+
+                <button onClick={exportData}>
+                  Download snapshot
+                </button>
+              </section>
+            </>
+          )}
+        </fieldset>
+      </main>
+
+      {receipt && (
+        <Receipt
+          r={receipt}
+          cfg={receipt.settings || settings}
+          close={() => setReceipt(null)}
+          notify={setMessage}
+        />
+      )}
+    </>
+  );
+}
+
+function Receipt({ r, cfg, close, notify }) {
+  const text = [
+    cfg.brand,
+    cfg.shop,
+    cfg.address,
+    "Tel: " + cfg.tel,
+    "bKash: " + cfg.bkash,
+    "Receipt: " + r.receiptNo,
+    "Date: " + r.dateLabel,
+    ...r.items.map(x =>
+      `${x.name} | ${x.sku} | ${x.size} | ${x.color} | ${x.qty} pairs | ${money(x.price)}`
+    ),
+    "Total: " + money(r.total),
+    "Paid: " + money(r.paid),
+    "Due: " + money(r.due),
+    cfg.policy,
+    cfg.footer
+  ].join("\n");
+
+  const share = async () => {
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: r.receiptNo,
+          text
+        });
+      } else {
+        await navigator.clipboard.writeText(text);
+        notify("Receipt copied.");
+      }
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        notify("Sharing unavailable.");
+      }
+    }
+  };
+
+  return (
+    <div className="overlay">
+      <div
+        className="receipt"
+        style={{
+          "--paper": (Number(cfg.width) || 48) + "mm"
+        }}
+      >
+        <div className="paper">
+          <center>
+            <b>{cfg.brand}</b>
+            <h2>{cfg.shop}</h2>
+            {cfg.address}
+            <br />
+            Tel: {cfg.tel}
+            <br />
+            bKash: {cfg.bkash}
+          </center>
+
+          <hr />
+
+          <div>Receipt: {r.receiptNo}</div>
+          <div>Date: {r.dateLabel}</div>
+
+          {r.customer && <div>Customer: {r.customer}</div>}
+          {r.phone && <div>Mobile: {r.phone}</div>}
+
+          <hr />
+
+          {r.items.map((x, i) => (
+            <div key={i}>
+              <b>{x.name}</b>
+              <div>Article No: {x.sku || "-"}</div>
+              <div>Colour: {x.color}</div>
+              <div>Size: {x.size}</div>
+              <div>
+                Quantity: {x.qty}{" "}
+                {x.qty === 1 ? "Pair" : "Pairs"}
+              </div>
+              <div>Unit Price: {money(x.price)}</div>
+              <hr />
             </div>
           ))}
-        </div>
-      )}
 
-      {tab === "signature" && (
-        <div
-          className="panel sig-print-only"
-          style={{
-            marginTop: 14,
-            display: "flex",
-            flexDirection: "column",
-            gap: 12,
-          }}
-        >
-          <div
-            className="no-sig-print"
-            style={{
-              display: "flex",
-              gap: 10,
-              flexWrap: "wrap",
-              alignItems: "center",
-            }}
-          >
-            <strong style={{ marginRight: "auto" }}>
-              Salary Signature Pad & Slip
-            </strong>
-            <select
-              value={selectedSalaryId}
-              onChange={(e) => {
-                const id = e.target.value;
-                setSelectedSalaryId(id);
-                const hit = salaries.find((x) => x.id === id);
-                setEditSigData(hit?.signature || "");
-              }}
-              style={{ maxWidth: 320 }}
-            >
-              <option value="">-- স্টাফ স্যালারি এন্ট্রি সিলেক্ট করুন --</option>
-              {salaries.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.staffName} ({s.payCycle || "Weekly"} •{" "}
-                  {s.weekKey || s.month} • {fmtBDT(s.amount)})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {selectedSalary ? (
-            <div className="sig-slip">
-              <div style={{ fontWeight: 900, fontSize: 16 }}>
-                {STORE_CONFIG.shopName} — Salary Voucher
-              </div>
-              <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
-                {STORE_CONFIG.addressLine1}, {STORE_CONFIG.shopNo},{" "}
-                {STORE_CONFIG.area}
-              </div>
-              <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.7 }}>
-                <div>
-                  স্টাফ: <b>{selectedSalary.staffName}</b> (
-                  {selectedSalary.staffRole || "Staff"})
-                </div>
-                <div>
-                  ধরন: <b>{selectedSalary.payCycle || "Weekly"}</b> • পিরিয়ড:{" "}
-                  <b>{selectedSalary.weekKey || selectedSalary.month}</b>
-                </div>
-                <div>
-                  বেতন: <b>{fmtBDT(selectedSalary.amount)}</b>
-                </div>
-                {selectedSalary.note && <div>নোট: {selectedSalary.note}</div>}
-              </div>
-
-              <div className="no-sig-print" style={{ marginTop: 12 }}>
-                <SignaturePad
-                  value={editSigData}
-                  onChange={setEditSigData}
-                  height={130}
-                />
-                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                  <button
-                    type="button"
-                    className="btn btn-green"
-                    onClick={() => saveEntrySignature(selectedSalary.id)}
-                  >
-                    স্বাক্ষর সেভ করুন
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-dark"
-                    onClick={() => window.print()}
-                  >
-                    ভাউচার প্রিন্ট
-                  </button>
-                </div>
-              </div>
-
-              {editSigData && (
-                <div style={{ marginTop: 14 }}>
-                  <img
-                    src={editSigData}
-                    alt="Signature"
-                    style={{
-                      maxWidth: 260,
-                      maxHeight: 90,
-                      borderBottom: "1px solid #0f172a",
-                    }}
-                  />
-                  <div style={{ fontSize: 12, fontWeight: 700, marginTop: 4 }}>
-                    Receiver Signature
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div style={{ fontSize: 13, color: "#64748b" }}>
-              উপর থেকে কোনো স্টাফ স্যালারি এন্ট্রি সিলেক্ট করুন (অথবা Staff
-              Salary ট্যাবের পাশে Signature বাটনে চাপুন)।
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === "reports" && (
-        <div
-          className="panel no-print"
-          style={{
-            marginTop: 14,
-            display: "flex",
-            flexDirection: "column",
-            gap: 12,
-          }}
-        >
-          <form onSubmit={addExpense} className="grid-form">
-            <input
-              required
-              placeholder="আজকের খরচের বিবরণ (যেমন: চা/নাস্তা, ব্যাগ, ভাড়া)"
-              value={expTitle}
-              onChange={(e) => setExpTitle(e.target.value)}
-            />
-            <input
-              required
-              type="number"
-              placeholder="টাকা ৳"
-              value={expAmount}
-              onChange={(e) => setExpAmount(e.target.value)}
-            />
-            <button type="submit" className="btn btn-dark">
-              Daily Expense যোগ করুন
-            </button>
-          </form>
+          <div>Subtotal: {money(r.subtotal)}</div>
 
           <div>
-            আজকের বিক্রি: <b>{fmtBDT(stats.dailySell)}</b> • আজকের কস্ট:{" "}
-            <b>{fmtBDT(stats.dailyCost)}</b> • আজকের প্রফিট:{" "}
-            <b>{fmtBDT(stats.dailyProfit)}</b> • আজকের খরচ:{" "}
-            <b>{fmtBDT(stats.expenseTotal)}</b> • নেট প্রফিট:{" "}
-            <b>{fmtBDT(stats.netProfit)}</b>
-          </div>
-          <div>
-            মাসিক বিক্রি: <b>{fmtBDT(stats.monthlySell)}</b> • মাসিক কস্ট:{" "}
-            <b>{fmtBDT(stats.monthlyCost)}</b> • মাসিক প্রফিট:{" "}
-            <b>{fmtBDT(stats.monthlyProfit)}</b> • মাসিক খরচ:{" "}
-            <b>{fmtBDT(stats.monthlyExpenseTotal)}</b> • সাপ্তাহিক স্যালারি:{" "}
-            <b>{fmtBDT(stats.weeklySalaryTotal)}</b> • মাসিক স্যালারি:{" "}
-            <b>{fmtBDT(stats.monthlySalaryTotal)}</b> • মাসিক নেট:{" "}
-            <b>{fmtBDT(stats.monthlyNetProfit)}</b>
+            Discount: {money(r.discount)}
+            {" "}(
+            {r.subtotal
+              ? Math.round(r.discount / r.subtotal * 100)
+              : 0}
+            %)
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <strong>আজকের খরচের তালিকা</strong>
-            {stats.dailyExpensesList.length === 0 && (
-              <div style={{ fontSize: 13, color: "#64748b" }}>
-                আজকে কোনো খরচ যোগ হয়নি।
-              </div>
-            )}
-            {stats.dailyExpensesList.map((e) => (
-              <div
-                key={e.id}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  fontSize: 13,
-                  borderBottom: "1px dashed #e2e8f0",
-                  paddingBottom: 4,
-                }}
-              >
-                <span>{e.title}</span>
-                <b>{fmtBDT(e.amount)}</b>
-              </div>
-            ))}
-          </div>
+          <b>Total: {money(r.total)}</b>
+          <div>Paid: {money(r.paid)}</div>
+          <div>Due: {money(r.due)}</div>
+          <div>Payment: {r.method}</div>
+
+          <hr />
+
+          <b>Exchange Policy</b>
+          <div>{cfg.policy}</div>
+
+          <hr />
+
+          <center>{cfg.footer}</center>
         </div>
-      )}
 
-      <ThermalReceipt
-        receipt={lastReceipt}
-        config={STORE_CONFIG}
-        paperSize={paperSize}
-      />
+        <div className="receipt-actions">
+          <button onClick={() => window.print()}>
+            Print
+          </button>
+
+          <button onClick={share}>Share</button>
+          <button onClick={close}>Done</button>
+        </div>
+      </div>
     </div>
   );
 }
+
+createRoot(document.getElementById("root")).render(
+  <App />
+);
