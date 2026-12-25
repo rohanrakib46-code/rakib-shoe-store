@@ -19,11 +19,14 @@ import { auth, db } from "./firebase";
 const STORE_CONFIG = {
   brandHeader: "BATA",
   shopName: "Rakib Shoe",
-  address: "Alongkar Shopping Complex, Under ground Floor, Shop No:30, Pahartoli Chattogram",
+  addressLine1: "Alongkar Shopping Complex",
+  addressLine2: "Under ground Floor",
+  shopNo: "Shop No:30",
+  area: "Pahartoli Chattogram",
   tel: "01750804210",
   bkash: "01975657103",
-  exchangePolicy:
-    "[Exchange] এর সকল প্রকার সুবিধা আছে; মাল এর পরিবর্তে মাল। Cash Back এর কোন system নাই! ব্যবহার করা পণ্য ফেরত যোগ্য নয়।",
+  policyText:
+    "[Exchange] এর সকল প্রকার সুবিধা আছে; মাল এর পরিবর্তে মাল । Cash Back এর কোন system নাই! ব্যবহার করা পণ্য ফেরত যোগ্য নয়।",
   footerLine1: "You will come again",
   footerLine2: "Thank You........",
   requirePhoneForDue: true,
@@ -78,11 +81,11 @@ function ThermalReceipt({ receipt, config, paperSize = "58mm" }) {
         .rkb-center { text-align: center; }
         .rkb-brand { font-size: 16px; font-weight: 900; letter-spacing: 0.04em; }
         .rkb-shop { font-size: 15px; font-weight: 800; margin-top: 2px; }
-        .rkb-addr, .rkb-contacts { font-size: 12px; font-weight: 700; line-height: 1.4; margin-top: 4px; }
+        .rkb-addr, .rkb-contacts { font-size: 12px; font-weight: 700; line-height: 1.4; }
         .rkb-contacts { margin-top: 6px; font-weight: 800; }
+        .rkb-policy { font-size: 11.5px; font-weight: 700; line-height: 1.45; margin-top: 8px; text-align: left; }
         .rkb-lines { margin-top: 10px; font-size: 12.5px; font-weight: 800; line-height: 1.55; text-align: left; }
         .rkb-items { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #64748b; font-size: 11.5px; font-weight: 600; }
-        .rkb-policy { margin-top: 8px; padding-top: 6px; border-top: 1px dashed #94a3b8; font-size: 11px; font-weight: 700; line-height: 1.45; text-align: left; }
         .rkb-footer { margin-top: 10px; text-align: center; font-size: 12px; font-weight: 800; line-height: 1.4; }
         .rkb-print-btn { width: 100%; margin-top: 12px; padding: 10px 12px; border: 0; border-radius: 10px; background: #0f172a; color: #fff; font-weight: 800; cursor: pointer; }
         @media print {
@@ -106,12 +109,17 @@ function ThermalReceipt({ receipt, config, paperSize = "58mm" }) {
       <div className="rkb-center">
         <div className="rkb-brand">{config.brandHeader}</div>
         <div className="rkb-shop">{config.shopName}</div>
-        <div className="rkb-addr">{config.address}</div>
+        <div className="rkb-addr">{config.addressLine1}</div>
+        <div className="rkb-addr">{config.addressLine2}</div>
+        <div className="rkb-addr">{config.shopNo}</div>
+        <div className="rkb-addr">{config.area}</div>
         <div className="rkb-contacts">
           <div>Tel : {config.tel}</div>
           <div>Bkash : {config.bkash}</div>
         </div>
       </div>
+
+      <div className="rkb-policy">{config.policyText}</div>
 
       <div className="rkb-lines">
         <div>
@@ -145,8 +153,6 @@ function ThermalReceipt({ receipt, config, paperSize = "58mm" }) {
           ))}
         </div>
       )}
-
-      <div className="rkb-policy">{config.exchangePolicy}</div>
 
       <div className="rkb-footer">
         <div>{config.footerLine1}</div>
@@ -467,6 +473,7 @@ export default function App() {
         grouped.set(c.productId, arr);
       }
 
+      // বিক্রি হলে স্টক কমবে
       for (const [productId, list] of grouped.entries()) {
         const prod = products.find((p) => p.id === productId);
         if (!prod) continue;
@@ -488,6 +495,7 @@ export default function App() {
         subtotal,
         discount,
         total: grandTotal,
+        cost: totalCost,
         paid: Math.min(grandTotal, paidAmount),
         due: dueAmount,
         profit: grandTotal - totalCost,
@@ -530,7 +538,7 @@ export default function App() {
       setCart([]);
       setPaidInput("");
       setDiscountInput("");
-      notify(`ইনভয়েস ${invoiceNo} সেভ হয়েছে`);
+      notify(`ইনভয়েস ${invoiceNo} সেভ হয়েছে ও স্টক কমেছে`);
     } catch (err) {
       setErrorMsg(`Checkout Failed: ${err?.message}`);
     }
@@ -587,20 +595,65 @@ export default function App() {
   }, [products, search, catFilter]);
 
   const stats = useMemo(() => {
-    const todayStr = new Date().toDateString();
-    const isToday = (ts) => {
-      const d = ts?.toDate ? ts.toDate() : null;
-      return d ? d.toDateString() === todayStr : true;
+    const now = new Date();
+    const todayStr = now.toDateString();
+    const curMonth = now.getMonth();
+    const curYear = now.getFullYear();
+
+    const getDate = (ts) => (ts?.toDate ? ts.toDate() : now);
+    const isToday = (ts) => getDate(ts).toDateString() === todayStr;
+    const isThisMonth = (ts) => {
+      const d = getDate(ts);
+      return d.getMonth() === curMonth && d.getFullYear() === curYear;
     };
-    const salesTotal = sales
-      .filter((s) => isToday(s.createdAt))
-      .reduce((a, b) => a + (Number(b.total) || 0), 0);
-    const grossProfit = sales
-      .filter((s) => isToday(s.createdAt))
-      .reduce((a, b) => a + (Number(b.profit) || 0), 0);
+
+    const calcSaleCost = (s) => {
+      if (typeof s.cost === "number") return s.cost;
+      return (s.items || []).reduce(
+        (sum, it) => sum + (Number(it.costPrice) || 0) * (Number(it.qty) || 0),
+        0
+      );
+    };
+
+    const dailySalesList = sales.filter((s) => isToday(s.createdAt));
+    const monthlySalesList = sales.filter((s) => isThisMonth(s.createdAt));
+
+    const dailySell = dailySalesList.reduce(
+      (a, b) => a + (Number(b.total) || 0),
+      0
+    );
+    const monthlySell = monthlySalesList.reduce(
+      (a, b) => a + (Number(b.total) || 0),
+      0
+    );
+
+    const dailyCost = dailySalesList.reduce((a, b) => a + calcSaleCost(b), 0);
+    const monthlyCost = monthlySalesList.reduce((a, b) => a + calcSaleCost(b), 0);
+
+    const dailyProfit = dailySalesList.reduce((a, b) => {
+      const p =
+        typeof b.profit === "number"
+          ? b.profit
+          : (Number(b.total) || 0) - calcSaleCost(b);
+      return a + p;
+    }, 0);
+
+    const monthlyProfit = monthlySalesList.reduce((a, b) => {
+      const p =
+        typeof b.profit === "number"
+          ? b.profit
+          : (Number(b.total) || 0) - calcSaleCost(b);
+      return a + p;
+    }, 0);
+
     const expenseTotal = expenses
       .filter((e) => isToday(e.createdAt))
       .reduce((a, b) => a + (Number(b.amount) || 0), 0);
+
+    const monthlyExpenseTotal = expenses
+      .filter((e) => isThisMonth(e.createdAt))
+      .reduce((a, b) => a + (Number(b.amount) || 0), 0);
+
     const stockPairs = products.reduce(
       (a, p) =>
         a +
@@ -611,11 +664,19 @@ export default function App() {
       (a, c) => a + (Number(c.due) || 0),
       0
     );
+
     return {
-      salesTotal,
-      grossProfit,
+      dailySell,
+      monthlySell,
+      dailyCost,
+      monthlyCost,
+      dailyProfit,
+      monthlyProfit,
+      grossProfit: dailyProfit,
       expenseTotal,
-      netProfit: grossProfit - expenseTotal,
+      monthlyExpenseTotal,
+      netProfit: dailyProfit - expenseTotal,
+      monthlyNetProfit: monthlyProfit - monthlyExpenseTotal,
       stockPairs,
       totalDue,
     };
@@ -644,7 +705,7 @@ export default function App() {
       >
         <h2 style={{ margin: "0 0 4px" }}>{STORE_CONFIG.shopName} Login</h2>
         <div style={{ fontSize: 12, color: "#64748b", marginBottom: 14 }}>
-          {STORE_CONFIG.address} • Admin & Cashier
+          {STORE_CONFIG.area} • Admin & Cashier
         </div>
         <form onSubmit={handleLogin} style={{ display: "grid", gap: 10 }}>
           <input
@@ -785,16 +846,36 @@ export default function App() {
         <div className="panel">
           <div style={{ fontSize: 12, color: "#64748b" }}>আজকের বিক্রি</div>
           <div style={{ fontSize: 20, fontWeight: 800 }}>
-            {fmtBDT(stats.salesTotal)}
+            {fmtBDT(stats.dailySell)}
+          </div>
+        </div>
+        <div className="panel">
+          <div style={{ fontSize: 12, color: "#64748b" }}>মাসিক বিক্রি</div>
+          <div style={{ fontSize: 20, fontWeight: 800 }}>
+            {fmtBDT(stats.monthlySell)}
           </div>
         </div>
         {isAdmin && (
-          <div className="panel">
-            <div style={{ fontSize: 12, color: "#64748b" }}>নেট প্রফিট</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: "#059669" }}>
-              {fmtBDT(stats.netProfit)}
+          <>
+            <div className="panel">
+              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের কস্ট</div>
+              <div style={{ fontSize: 20, fontWeight: 800 }}>
+                {fmtBDT(stats.dailyCost)}
+              </div>
             </div>
-          </div>
+            <div className="panel">
+              <div style={{ fontSize: 12, color: "#64748b" }}>আজকের প্রফিট</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: "#059669" }}>
+                {fmtBDT(stats.dailyProfit)}
+              </div>
+            </div>
+            <div className="panel">
+              <div style={{ fontSize: 12, color: "#64748b" }}>নেট প্রফিট</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: "#059669" }}>
+                {fmtBDT(stats.netProfit)}
+              </div>
+            </div>
+          </>
         )}
         <div className="panel">
           <div style={{ fontSize: 12, color: "#64748b" }}>মোট স্টক</div>
@@ -1146,9 +1227,18 @@ export default function App() {
             </button>
           </form>
           <div>
-            গ্রস: <b>{fmtBDT(stats.grossProfit)}</b> • খরচ:{" "}
-            <b>{fmtBDT(stats.expenseTotal)}</b> • নেট:{" "}
+            আজকের বিক্রি: <b>{fmtBDT(stats.dailySell)}</b> • আজকের কস্ট:{" "}
+            <b>{fmtBDT(stats.dailyCost)}</b> • গ্রস প্রফিট:{" "}
+            <b>{fmtBDT(stats.grossProfit)}</b> • খরচ:{" "}
+            <b>{fmtBDT(stats.expenseTotal)}</b> • নেট প্রফিট:{" "}
             <b>{fmtBDT(stats.netProfit)}</b>
+          </div>
+          <div>
+            মাসিক বিক্রি: <b>{fmtBDT(stats.monthlySell)}</b> • মাসিক কস্ট:{" "}
+            <b>{fmtBDT(stats.monthlyCost)}</b> • মাসিক প্রফিট:{" "}
+            <b>{fmtBDT(stats.monthlyProfit)}</b> • মাসিক খরচ:{" "}
+            <b>{fmtBDT(stats.monthlyExpenseTotal)}</b> • মাসিক নেট:{" "}
+            <b>{fmtBDT(stats.monthlyNetProfit)}</b>
           </div>
         </div>
       )}
