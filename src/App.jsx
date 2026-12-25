@@ -379,7 +379,16 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !authUser) return;
+    setErrorMsg("");
+
     const onErr = (name) => (err) => {
+      const code = err?.code || "";
+      if (name === "Salaries" && code === "permission-denied") {
+        setErrorMsg(
+          "Firestore Rules-এ salaries কালেকশনের অনুমতি নেই। Rules-এ match /salaries/{docId} যুক্ত করে Publish করুন।"
+        );
+        return;
+      }
       setErrorMsg(`${name} Read Error: ${err?.message || "Permission denied"}`);
     };
 
@@ -518,7 +527,9 @@ export default function App() {
   const adjustVariantQty = async (product, vIndex, delta) => {
     try {
       const nextVariants = (product.variants || []).map((v, i) =>
-        i === vIndex ? { ...v, qty: Math.max(0, (Number(v.qty) || 0) + delta) } : v
+        i === vIndex
+          ? { ...v, qty: Math.max(0, (Number(v.qty) || 0) + delta) }
+          : v
       );
       await updateDoc(doc(db, "products", product.id), {
         variants: nextVariants,
@@ -575,7 +586,8 @@ export default function App() {
   const handlePhoneLookup = (phoneVal) => {
     setCustomerPhone(phoneVal);
     const found = customers.find(
-      (c) => (c.phone || "").replace(/\s+/g, "") === phoneVal.replace(/\s+/g, "")
+      (c) =>
+        (c.phone || "").replace(/\s+/g, "") === phoneVal.replace(/\s+/g, "")
     );
     if (found) {
       setCustomerName(found.name || "");
@@ -1596,8 +1608,8 @@ export default function App() {
             >
               <div>
                 <strong>{s.staffName}</strong> ({s.staffRole || "Staff"}) •{" "}
-                <b>{s.payCycle || "Weekly"}</b> • <span>{s.weekKey || s.month}</span>{" "}
-                • <b>{fmtBDT(s.amount)}</b>
+                <b>{s.payCycle || "Weekly"}</b> •{" "}
+                <span>{s.weekKey || s.month}</span> • <b>{fmtBDT(s.amount)}</b>
                 {s.signature ? " • Signed ✓" : " • No Signature"}
                 {s.note ? ` — ${s.note}` : ""}
               </div>
@@ -1662,8 +1674,8 @@ export default function App() {
               <option value="">-- স্টাফ স্যালারি এন্ট্রি সিলেক্ট করুন --</option>
               {salaries.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.staffName} ({s.payCycle || "Weekly"} • {s.weekKey || s.month} •{" "}
-                  {fmtBDT(s.amount)})
+                  {s.staffName} ({s.payCycle || "Weekly"} •{" "}
+                  {s.weekKey || s.month} • {fmtBDT(s.amount)})
                 </option>
               ))}
             </select>
@@ -1690,9 +1702,7 @@ export default function App() {
                 <div>
                   বেতন: <b>{fmtBDT(selectedSalary.amount)}</b>
                 </div>
-                {selectedSalary.note && (
-                  <div>নোট: {selectedSalary.note}</div>
-                )}
+                {selectedSalary.note && <div>নোট: {selectedSalary.note}</div>}
               </div>
 
               <div className="no-sig-print" style={{ marginTop: 12 }}>
