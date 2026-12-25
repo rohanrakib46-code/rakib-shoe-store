@@ -14,7 +14,6 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { auth, db, configured, adminEmail } from "./firebase";
-import "./style.css";
 
 const COLLECTIONS = [
   "products",
@@ -40,6 +39,42 @@ const DEFAULT_SETTINGS = {
     "Exchange is available for unused products. No cash refunds. Used products are not eligible for return or exchange.",
   footer: "Thank you for shopping with us! Please visit again.",
 };
+
+const APP_STYLES = `
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; background: #fff; border-bottom: 1px solid #e2e8f0; }
+  header small { display: block; color: #64748b; }
+  nav { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 16px; background: #fff; border-bottom: 1px solid #e2e8f0; }
+  main { max-width: 1120px; margin: 0 auto; padding: 16px; }
+  fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 14px; }
+  section, article { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; display: grid; gap: 10px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+  .split { display: grid; grid-template-columns: 1.3fr 1fr; gap: 14px; align-items: start; }
+  @media (max-width: 820px) { .split { grid-template-columns: 1fr; } }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .line { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed #e2e8f0; }
+  .line small { display: block; color: #64748b; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+  input, select { width: 100%; padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; background: #fff; }
+  button { padding: 9px 13px; border: 0; border-radius: 8px; background: #0f172a; color: #fff; font-weight: 700; cursor: pointer; }
+  button.secondary { background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; }
+  button.active { background: #0f172a; color: #fff; }
+  .notice { background: #ecfeff; border: 1px solid #06b6d4; color: #0e7490; padding: 10px 12px; border-radius: 10px; font-weight: 600; }
+  .login { max-width: 380px; margin: 48px auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 20px; display: grid; gap: 12px; }
+  .overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); display: flex; align-items: center; justify-content: center; padding: 14px; z-index: 50; overflow: auto; }
+  .receipt { background: #fff; border-radius: 12px; padding: 14px; width: 100%; max-width: var(--paper, 48mm); min-width: 240px; }
+  .paper { font-family: "Courier New", monospace; font-size: 11px; color: #000; }
+  .paper h2 { margin: 4px 0; font-size: 14px; }
+  .receipt-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  @media print {
+    body > * { display: none !important; }
+    .overlay { position: static; background: none; padding: 0; display: block; }
+    .receipt { max-width: var(--paper, 48mm); width: var(--paper, 48mm); border: 0; padding: 0; }
+    .receipt-actions { display: none !important; }
+  }
+`;
 
 const money = (n) => "BDT " + Number(n || 0).toLocaleString("en-US");
 
@@ -614,50 +649,63 @@ export function App() {
 
   if (!configured) {
     return (
-      <main className="login">
-        <h2>Rakib Shoe POS setup</h2>
-        <p>Configure Firebase environment variables first.</p>
-      </main>
+      <>
+        <style>{APP_STYLES}</style>
+        <main className="login">
+          <h2>Rakib Shoe POS setup</h2>
+          <p>Configure Firebase environment variables first.</p>
+        </main>
+      </>
     );
   }
 
-  if (!ready) return <main>Loading...</main>;
+  if (!ready) {
+    return (
+      <>
+        <style>{APP_STYLES}</style>
+        <main>Loading...</main>
+      </>
+    );
+  }
 
   if (!admin) {
     return (
-      <main className="login">
-        <h1>Rakib Shoe POS</h1>
-        <p>Admin access only</p>
-        {user ? (
-          <>
-            <p>Account not authorized.</p>
-            <button onClick={() => signOut(auth)}>Sign out</button>
-          </>
-        ) : (
-          <form onSubmit={login}>
-            <label>
-              Email
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </label>
-            <label>
-              Password
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </label>
-            <button disabled={busy}>Admin login</button>
-          </form>
-        )}
-        {message && <p role="alert">{message}</p>}
-      </main>
+      <>
+        <style>{APP_STYLES}</style>
+        <main className="login">
+          <h1>Rakib Shoe POS</h1>
+          <p>Admin access only</p>
+          {user ? (
+            <>
+              <p>Account not authorized.</p>
+              <button onClick={() => signOut(auth)}>Sign out</button>
+            </>
+          ) : (
+            <form onSubmit={login}>
+              <label>
+                Email
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </label>
+              <button disabled={busy}>Admin login</button>
+            </form>
+          )}
+          {message && <p role="alert">{message}</p>}
+        </main>
+      </>
     );
   }
 
@@ -685,6 +733,7 @@ export function App() {
 
   return (
     <>
+      <style>{APP_STYLES}</style>
       <header>
         <div>
           <strong>RAKIB SHOE</strong>
